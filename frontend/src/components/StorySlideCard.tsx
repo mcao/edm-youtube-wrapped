@@ -1,5 +1,12 @@
 import { DEFAULT_WRAPPED_YEAR } from '../lib/format'
 import type { StorySlide } from '../lib/storySlides'
+import type { Mode } from '../lib/types'
+
+function defaultSlideFooter(mode: Mode | undefined, year: number): string {
+  if (mode === 'all') return `EDM · YouTube + Spotify · ${year}`
+  if (mode === 'spotify') return `EDM · Spotify · ${year}`
+  return `EDM · YouTube · ${year}`
+}
 
 /** Visual story card — 9:16 social frame, matches dashboard palette. */
 export function StorySlideCard({
@@ -7,11 +14,13 @@ export function StorySlideCard({
   index,
   total,
   year = DEFAULT_WRAPPED_YEAR,
+  mode,
 }: {
   slide: StorySlide
   index: number
   total: number
   year?: number
+  mode?: Mode
 }) {
   return (
     <article
@@ -142,7 +151,7 @@ export function StorySlideCard({
         </div>
 
         <footer className="mt-8 flex items-end justify-between gap-3 border-t border-white/10 pt-4">
-          <p className="text-xs text-fog">{slide.footnote || `EDM · YouTube · ${year}`}</p>
+          <p className="text-xs text-fog">{slide.footnote || defaultSlideFooter(mode, year)}</p>
           <p className="font-display text-sm font-bold tracking-tight text-paper">
             Wrapped<span className="text-acid">.</span>
           </p>

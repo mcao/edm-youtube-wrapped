@@ -76,4 +76,33 @@ describe('ModeToggle', () => {
     rerender(<ModeToggle mode="live_sets" onChange={vi.fn()} availableModes={[]} />)
     expect(container).toBeEmptyDOMElement()
   })
+
+  it('renders and switches to the All Music tab when all mode is available', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+
+    const { rerender } = render(
+      <ModeToggle
+        mode="live_sets"
+        onChange={onChange}
+        availableModes={['live_sets', 'combined', 'spotify', 'all']}
+      />,
+    )
+
+    expect(screen.getAllByRole('button')).toHaveLength(4)
+    const allBtn = screen.getByRole('button', { name: 'All Music' })
+    expect(allBtn).toHaveAttribute('aria-pressed', 'false')
+
+    await user.click(allBtn)
+    expect(onChange).toHaveBeenCalledWith('all')
+
+    rerender(
+      <ModeToggle
+        mode="all"
+        onChange={onChange}
+        availableModes={['live_sets', 'combined', 'spotify', 'all']}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'All Music' })).toHaveAttribute('aria-pressed', 'true')
+  })
 })

@@ -1,4 +1,4 @@
-import type { SongBadge } from './types'
+import type { Mode, SongBadge } from './types'
 
 export const DEFAULT_WRAPPED_YEAR = 2026
 
@@ -106,10 +106,12 @@ export function badgeLabel(badge: SongBadge): string {
       return 'Both'
     case 'spotify':
       return 'Spotify'
+    case 'all':
+      return 'Cross-platform'
   }
 }
 
-export function modeLabel(mode: 'live_sets' | 'combined' | 'spotify'): string {
+export function modeLabel(mode: Mode): string {
   switch (mode) {
     case 'live_sets':
       return 'Live sets only'
@@ -117,5 +119,39 @@ export function modeLabel(mode: 'live_sets' | 'combined' | 'spotify'): string {
       return 'Live sets + YT Music'
     case 'spotify':
       return 'Spotify'
+    case 'all':
+      return 'All Music'
   }
+}
+
+export function normalizeSources(sources: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const normalized: string[] = []
+  for (const raw of sources) {
+    const canonical = raw === 'live_sets' ? 'live_set' : raw
+    if (!seen.has(canonical)) {
+      seen.add(canonical)
+      normalized.push(canonical)
+    }
+  }
+  return normalized
+}
+
+export function sourceLabel(source: string): string {
+  if (source === 'live_set' || source === 'live_sets') return 'Live Sets'
+  if (source === 'yt_music') return 'Songs'
+  if (source === 'spotify') return 'Spotify'
+  return source
+}
+
+export function isCrossPlatformSources(sources: readonly string[]): boolean {
+  const hasSpotify = sources.includes('spotify')
+  const hasYouTube = sources.some(
+    (s) => s === 'live_set' || s === 'live_sets' || s === 'yt_music',
+  )
+  return hasSpotify && hasYouTube
+}
+
+export function formatSourceSummary(sources: readonly string[]): string {
+  return normalizeSources(sources).map(sourceLabel).join(' · ')
 }

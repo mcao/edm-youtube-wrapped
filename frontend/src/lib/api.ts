@@ -1,4 +1,10 @@
-import type { HealthResponse, Mode, WrappedResponse } from './types'
+import type {
+  DataStatusResponse,
+  HealthResponse,
+  ImportResponse,
+  Mode,
+  WrappedResponse,
+} from './types'
 
 export type ApiErrorKind = 'not_found' | 'server' | 'network'
 
@@ -38,10 +44,14 @@ async function parseErrorDetail(res: Response): Promise<string | null> {
   return null
 }
 
-async function requestJson<T>(url: string, fallbackLabel: string, signal?: AbortSignal): Promise<T> {
+async function requestJson<T>(
+  url: string,
+  fallbackLabel: string,
+  init?: RequestInit,
+): Promise<T> {
   let res: Response
   try {
-    res = await fetch(url, { signal })
+    res = await fetch(url, init)
   } catch (err) {
     if (isAbortError(err)) throw err
     throw new ApiError(
@@ -66,13 +76,48 @@ async function requestJson<T>(url: string, fallbackLabel: string, signal?: Abort
 }
 
 export async function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
-  return requestJson<HealthResponse>('/api/health', 'Failed to load health', signal)
+  return requestJson<HealthResponse>('/api/health', 'Failed to load health', { signal })
 }
 
-export async function fetchWrapped(mode: Mode, signal?: AbortSignal): Promise<WrappedResponse> {
-  return requestJson<WrappedResponse>(
-    `/api/wrapped?mode=${encodeURIComponent(mode)}`,
-    'Failed to load wrapped stats',
+export async function fetchWrapped(
+  mode: Mode,
+  signal?: AbortSignal,
+  year?: number,
+): Promise<WrappedResponse> {
+  const query =
+    year !== undefined
+      ? `mode=${encodeURIComponent(mode)}&year=${encodeURIComponent(String(year))}`
+      : `mode=${encodeURIComponent(mode)}`
+  return requestJson<WrappedResponse>(`/api/wrapped?${query}`, 'Failed to load wrapped stats', {
     signal,
+  })
+}
+
+export async function fetchStatus(signal?: AbortSignal): Promise<DataStatusResponse> {
+  return requestJson<DataStatusResponse>('/api/status', 'Failed to load data status', { signal })
+}
+
+export async function uploadImport(
+  source: 'youtube' | 'spotify',
+  file: File,
+  options?: { year?: number; offline?: boolean; signal?: AbortSignal },
+): Promise<ImportResponse> {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (options?.year !== undefined) {
+    formData.append('year', String(options.year))
+  }
+  if (options?.offline !== undefined) {
+    formData.append('offline', String(options.offline))
+  }
+
+  return requestJson<ImportResponse>(
+    `/api/import/${encodeURIComponent(source)}`,
+    `Failed to import ${source} data`,
+    {
+      method: 'POST',
+      body: formData,
+      signal: options?.signal,
+    },
   )
 }

@@ -81,14 +81,18 @@ function createDeferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function makeHealthPayload(availableModes: Mode[] = ['live_sets', 'combined']) {
+function makeHealthPayload(
+  availableModes: Mode[] = ['live_sets', 'combined'],
+  availableYears?: number[],
+) {
   return {
     ok: true,
     status: 'ok',
     db_exists: true,
     listen_count: 20,
-    spotify_listen_count: 0,
+    spotify_listen_count: availableModes.includes('spotify') ? 40 : 0,
     available_modes: availableModes,
+    ...(availableYears !== undefined ? { available_years: availableYears } : {}),
   }
 }
 
@@ -265,5 +269,157 @@ describe('App', () => {
 
     expect(await screen.findByText('Post-Ingest Festival')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('renders year selector when multiple years exist, fetches per mode:year, updates document.title, and caches per mode:year', async () => {
+    const user = userEvent.setup()
+    const wrappedCalls: string[] = []
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/api/health')) {
+        return Promise.resolve(
+          jsonResponse(makeHealthPayload(['live_sets', 'combined', 'spotify', 'all'], [2025, 2026])),
+        )
+      }
+      wrappedCalls.push(url)
+      if (url === '/api/wrapped?mode=live_sets') {
+        return Promise.resolve(jsonResponse(makeWrappedPayload('live_sets', 'Awakenings 2026', 2026)))
+      }
+      if (url === '/api/wrapped?mode=live_sets&year=2025') {
+        return Promise.resolve(jsonResponse(makeWrappedPayload('live_sets', 'Time Warp 2025', 2025)))
+      }
+      if (url === '/api/wrapped?mode=all&year=2025') {
+        return Promise.resolve(jsonResponse(makeWrappedPayload('all', 'Unified All 2025', 2025)))
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${url}` }, 404))
+    })
+
+    render(<App />)
+
+    expect(await screen.findByText('Awakenings 2026')).toBeInTheDocument()
+    expect(document.title).toBe('2026 Music Wrapped')
+
+    const yearSelect = await screen.findByLabelText('Wrapped year')
+    expect(yearSelect).toHaveValue('2026')
+
+    // Switch to 2025 -> fetches with &year=2025 and updates document.title
+    await user.selectOptions(yearSelect, '2025')
+    expect(await screen.findByText('Time Warp 2025')).toBeInTheDocument()
+    expect(document.title).toBe('2025 Music Wrapped')
+    expect(wrappedCalls).toEqual(['/api/wrapped?mode=live_sets', '/api/wrapped?mode=live_sets&year=2025'])
+
+    // Switch mode to All Music while staying in 2025
+    await user.click(screen.getByRole('button', { name: 'All Music' }))
+    expect(await screen.findByText('Unified All 2025')).toBeInTheDocument()
+    expect(wrappedCalls).toEqual([
+      '/api/wrapped?mode=live_sets',
+      '/api/wrapped?mode=live_sets&year=2025',
+      '/api/wrapped?mode=all&year=2025',
+    ])
+
+    // Switch back to YouTube Live Sets Only in 2025 -> hits cache
+    await user.click(screen.getByRole('button', { name: 'YouTube Live Sets Only' }))
+    expect(await screen.findByText('Time Warp 2025')).toBeInTheDocument()
+
+    // Switch back to 2026 -> hits cache without refetch
+    await user.selectOptions(yearSelect, '2026')
+    expect(await screen.findByText('Awakenings 2026')).toBeInTheDocument()
+    expect(document.title).toBe('2026 Music Wrapped')
+
+    expect(wrappedCalls).toEqual([
+      '/api/wrapped?mode=live_sets',
+      '/api/wrapped?mode=live_sets&year=2025',
+      '/api/wrapped?mode=all&year=2025',
+    ])
+  })
+
+  it('opens ImportDrawer, invalidates cache on import completion, and refreshes health and wrapped data', async () => {
+    const user = userEvent.setup()
+    let imported = false
+    let healthCalls = 0
+    let wrappedCalls = 0
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.startsWith('/api/health')) {
+        healthCalls += 1
+        return Promise.resolve(
+          jsonResponse(
+            imported
+              ? makeHealthPayload(['live_sets', 'combined', 'spotify', 'all'], [2026, 2025])
+              : makeHealthPayload(['live_sets', 'combined'], [2026]),
+          ),
+        )
+      }
+      if (url.startsWith('/api/status')) {
+        return Promise.resolve(
+          jsonResponse({
+            db_exists: true,
+            youtube_listens: 120,
+            live_sets: 5,
+            yt_music_songs: 40,
+            spotify_listens: imported ? 250 : 0,
+            spotify_tracks: imported ? 90 : 0,
+            matched_recordings: imported ? 11 : 0,
+            provisional_matches: 0,
+            available_modes: imported
+              ? ['live_sets', 'combined', 'spotify', 'all']
+              : ['live_sets', 'combined'],
+            available_years: imported ? [2026, 2025] : [2026],
+            last_ingest_at: null,
+            last_spotify_ingest_at: null,
+          }),
+        )
+      }
+      if (url.startsWith('/api/import/spotify') && init?.method === 'POST') {
+        imported = true
+        return Promise.resolve(
+          jsonResponse({
+            ok: true,
+            source: 'spotify',
+            year: 2026,
+            stats: { listens_inserted: 250 },
+            matches: { auto_linked: 11, provisional: 0, unmatched: 10 },
+          }),
+        )
+      }
+      if (url.startsWith('/api/wrapped')) {
+        wrappedCalls += 1
+        return Promise.resolve(
+          jsonResponse(
+            makeWrappedPayload(
+              'live_sets',
+              imported ? 'Post-Import Refreshed Set' : 'Pre-Import Initial Set',
+              2026,
+            ),
+          ),
+        )
+      }
+      return Promise.resolve(jsonResponse({ detail: `Unexpected ${url}` }, 404))
+    })
+
+    render(<App />)
+
+    expect(await screen.findByText('Pre-Import Initial Set')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Wrapped year')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'All Music' })).not.toBeInTheDocument()
+
+    // Open Data / Import drawer from header
+    await user.click(screen.getByRole('button', { name: 'Data / Import' }))
+    expect(await screen.findByRole('dialog', { name: 'Data & Import' })).toBeInTheDocument()
+
+    // Upload Spotify export file
+    const file = new File(['[]'], 'Streaming_History_Audio_2026.json', {
+      type: 'application/json',
+    })
+    await user.upload(screen.getByLabelText('Upload Spotify export file'), file)
+
+    // Cache is invalidated -> wrapped & health refetch, exposing All Music and year selector
+    expect(await screen.findByText('Post-Import Refreshed Set')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'All Music' })).toBeInTheDocument()
+    expect(await screen.findByLabelText('Wrapped year')).toBeInTheDocument()
+    expect(healthCalls).toBeGreaterThanOrEqual(2)
+    expect(wrappedCalls).toBeGreaterThanOrEqual(2)
   })
 })

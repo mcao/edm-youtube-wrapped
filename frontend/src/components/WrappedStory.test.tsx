@@ -301,4 +301,125 @@ describe('WrappedStory', () => {
     ).toBeInTheDocument()
     expect(screen.getByText('July · 18.2h')).toBeInTheDocument()
   })
+
+  it('renders unified All Music mode with all sections and cross-platform source badges on Top Artists and Top Songs', () => {
+    const data = makeEmptyWrapped({
+      summary: {
+        mode: 'all',
+        year: 2026,
+        total_hours: 64.2,
+        total_listens: 410,
+        sets_played: 12,
+        tracks_played: 380,
+        unique_artists: 75,
+        unique_songs: 190,
+      },
+      monthly_listening: [
+        { month: '2026-07', label: 'Jul', hours: 21.5, listen_count: 130 },
+      ],
+      listening_rhythm: {
+        peak_month: 'July',
+        peak_month_hours: 21.5,
+        peak_hour: 23,
+        peak_period: 'Night Owl',
+        peak_weekday: 'Saturday',
+        active_days: 152,
+      },
+      top_sets: [
+        {
+          video_id: 'allSet1',
+          title: 'Fred again.. @ Boiler Room',
+          event_name: 'Boiler Room London',
+          channel_title: 'Boiler Room',
+          thumbnail_url: null,
+          listen_count: 5,
+          total_seconds: 5400,
+          performing_djs: ['Fred again..'],
+        },
+      ],
+      top_djs: [
+        {
+          name: 'Fred again..',
+          set_count: 2,
+          listen_count: 7,
+          total_seconds: 9000,
+        },
+      ],
+      top_festivals: [
+        {
+          name: 'Boiler Room',
+          set_count: 2,
+          listen_count: 7,
+          total_seconds: 9000,
+          djs: ['Fred again..'],
+        },
+      ],
+      top_artists: [
+        {
+          name: 'Fred again..',
+          play_count: 44,
+          total_seconds: 12000,
+          sources: ['live_set', 'yt_music', 'spotify'],
+        },
+        {
+          name: 'Peggy Gou',
+          play_count: 16,
+          total_seconds: 4800,
+          sources: ['spotify'],
+        },
+      ],
+      top_songs: [
+        {
+          artist: 'Fred again..',
+          title: 'Delilah (pull me out of this)',
+          remix_artist: null,
+          play_count: 21,
+          total_seconds: 4500,
+          badge: 'all',
+          sources: ['live_set', 'spotify'],
+        },
+        {
+          artist: 'Dom Dolla',
+          title: 'Saving Up',
+          remix_artist: null,
+          play_count: 14,
+          total_seconds: 3200,
+          badge: 'both',
+          sources: ['yt_music', 'spotify'],
+        },
+      ],
+      top_genres: [{ genre: 'UK Garage', weight: 12, share: 0.6 }],
+    })
+
+    render(<WrappedStory data={data} mode="all" />)
+
+    expect(screen.getByText('All platforms')).toBeInTheDocument()
+    expect(
+      screen.getByText('YouTube Live Sets + Songs + Spotify — your complete 2026 listening picture.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('tracks across platforms')).toBeInTheDocument()
+    expect(
+      screen.getByText('How your 2026 YouTube and Spotify listening rose and peaked month by month.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Unified across YouTube live sets, songs, and Spotify streams.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('Matched across YouTube live sets, songs, and Spotify plays.'),
+    ).toBeInTheDocument()
+
+    // Full sections are visible in unified all mode
+    expect(screen.getByText('Top 5 sets')).toBeInTheDocument()
+    expect(screen.getByText('Top 5 performing DJs')).toBeInTheDocument()
+    expect(screen.getByText('Top festivals & venues')).toBeInTheDocument()
+    expect(screen.getByText('Monthly listening rhythm')).toBeInTheDocument()
+    expect(screen.getByText('Top genres')).toBeInTheDocument()
+
+    // Multi-platform badges + Cross-platform indicator on artists and songs
+    expect(screen.getAllByText('Live Sets').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Songs').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('Spotify').length).toBeGreaterThanOrEqual(4)
+    // 1 cross-platform artist (Fred again..) + 2 cross-platform songs
+    expect(screen.getAllByText('Cross-platform')).toHaveLength(3)
+  })
 })

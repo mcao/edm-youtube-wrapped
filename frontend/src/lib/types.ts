@@ -1,5 +1,5 @@
-export type Mode = 'live_sets' | 'combined' | 'spotify'
-export type SongBadge = 'live_sets' | 'yt_music' | 'both' | 'spotify'
+export type Mode = 'live_sets' | 'combined' | 'spotify' | 'all'
+export type SongBadge = 'live_sets' | 'yt_music' | 'both' | 'spotify' | 'all'
 
 export interface SummaryStats {
   mode: Mode
@@ -44,6 +44,7 @@ export interface TopSong {
   play_count: number
   total_seconds: number
   badge: SongBadge
+  sources?: string[]
 }
 
 export interface GenreSlice {
@@ -95,4 +96,32 @@ export interface HealthResponse {
   listen_count: number
   spotify_listen_count: number
   available_modes: Mode[]
+  available_years?: number[]
+}
+
+export interface DataStatusResponse {
+  db_exists: boolean
+  youtube_listens: number
+  live_sets: number
+  yt_music_songs: number
+  spotify_listens: number
+  spotify_tracks: number
+  matched_recordings: number
+  provisional_matches: number
+  available_modes: Mode[]
+  available_years: number[]
+  last_ingest_at: string | null
+  last_spotify_ingest_at: string | null
+}
+
+export interface ImportResponse {
+  ok: boolean
+  source: 'youtube' | 'spotify'
+  year: number
+  stats: Record<string, unknown>
+  matches?: {
+    auto_linked: number
+    provisional: number
+    unmatched: number
+  }
 }

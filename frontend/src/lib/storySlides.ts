@@ -7,6 +7,7 @@ import {
   formatMonthName,
   formatPlays,
   formatRemixLabel,
+  formatSourceSummary,
   formatUtcHour,
   modeLabel,
   resolveWrappedYear,
@@ -43,13 +44,17 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
   const isSpotify = mode === 'spotify'
   const rhythm = data.listening_rhythm ?? null
   const topFestival = !isSpotify ? data.top_festivals?.[0] : undefined
+  const coverEyebrow =
+    mode === 'all'
+      ? 'Year in review · EDM · YouTube + Spotify'
+      : isSpotify
+        ? 'Year in review · EDM · Spotify'
+        : 'Year in review · EDM · YouTube'
   const slides: StorySlide[] = [
     {
       id: 'cover',
       kind: 'cover',
-      eyebrow: isSpotify
-        ? 'Year in review · EDM · Spotify'
-        : 'Year in review · EDM · YouTube',
+      eyebrow: coverEyebrow,
       title: `${year} Music Wrapped`,
       accent: modeLabel(mode),
       footnote: 'Share your booth year',
@@ -57,7 +62,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     {
       id: 'hours',
       kind: 'hours',
-      eyebrow: 'Your year',
+      eyebrow: mode === 'all' ? 'All platforms' : 'Your year',
       title: 'Hours in the booth',
       accent: formatHours(summary.total_hours),
       lines: ['hours listened'],
@@ -69,7 +74,12 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
         : [
             { label: 'sets played', value: String(summary.sets_played) },
             {
-              label: mode === 'combined' ? 'tracks in rotation' : 'tracks from setlists',
+              label:
+                mode === 'all'
+                  ? 'tracks across platforms'
+                  : mode === 'combined'
+                    ? 'tracks in rotation'
+                    : 'tracks from setlists',
               value: String(summary.tracks_played),
             },
           ],
@@ -173,13 +183,17 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
 
   const topArtist = data.top_artists[0]
   if (topArtist) {
+    const artistLines = [formatPlays(topArtist.play_count)]
+    if (mode === 'all' && topArtist.sources.length > 0) {
+      artistLines.unshift(formatSourceSummary(topArtist.sources))
+    }
     slides.push({
       id: 'top-artist',
       kind: 'top_artist',
       eyebrow: 'Catalog',
       title: 'Top artist',
       accent: topArtist.name,
-      lines: [formatPlays(topArtist.play_count)],
+      lines: artistLines,
     })
   }
 
@@ -187,13 +201,17 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
   if (topSong) {
     const remixLabel = topSong.remix_artist ? formatRemixLabel(topSong.remix_artist) : ''
     const remix = remixLabel ? ` ${remixLabel}` : ''
+    const songOrigin =
+      topSong.sources && topSong.sources.length > 0
+        ? formatSourceSummary(topSong.sources)
+        : badgeLabel(topSong.badge)
     slides.push({
       id: 'top-song',
       kind: 'top_song',
       eyebrow: 'On repeat',
       title: 'Top song',
       accent: `${topSong.title}${remix}`,
-      lines: [topSong.artist, badgeLabel(topSong.badge), formatPlays(topSong.play_count)],
+      lines: [topSong.artist, songOrigin, formatPlays(topSong.play_count)],
     })
   }
 

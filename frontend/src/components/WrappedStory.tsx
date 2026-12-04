@@ -7,7 +7,10 @@ import {
   formatListens,
   formatPlays,
   formatRemixLabel,
+  isCrossPlatformSources,
+  normalizeSources,
   resolveWrappedYear,
+  sourceLabel,
 } from '../lib/format'
 import type { Mode, SongBadge, WrappedResponse } from '../lib/types'
 import { GenreChart } from './GenreChart'
@@ -17,12 +20,41 @@ import { StorySection } from './StorySection'
 
 function songBadgeTone(badge: SongBadge) {
   if (badge === 'yt_music') return 'teal' as const
-  if (badge === 'both') return 'ember' as const
+  if (badge === 'both' || badge === 'all') return 'ember' as const
   if (badge === 'spotify') return 'teal' as const
   return 'acid' as const
 }
 
+function sourceChipTone(source: string) {
+  if (source === 'yt_music' || source === 'spotify') return 'teal' as const
+  return 'acid' as const
+}
+
+function SourceBadges({ sources, keyPrefix }: { sources: readonly string[]; keyPrefix: string }) {
+  const normalized = normalizeSources(sources)
+  const crossPlatform = isCrossPlatformSources(normalized)
+
+  return (
+    <>
+      {normalized.map((s) => (
+        <Chip key={`${keyPrefix}-${s}`} tone={sourceChipTone(s)}>
+          {sourceLabel(s)}
+        </Chip>
+      ))}
+      {crossPlatform && <Chip tone="ember">Cross-platform</Chip>}
+    </>
+  )
+}
+
+function hoursEyebrow(mode: Mode): string {
+  if (mode === 'all') return 'All platforms'
+  return 'Your year'
+}
+
 function hoursSubtitle(mode: Mode, year: number): string {
+  if (mode === 'all') {
+    return `YouTube Live Sets + Songs + Spotify — your complete ${year} listening picture.`
+  }
   if (mode === 'spotify') {
     return 'Spotify streaming history only — ms-accurate plays from your privacy export.'
   }
@@ -33,12 +65,22 @@ function hoursSubtitle(mode: Mode, year: number): string {
 }
 
 function artistSubtitle(mode: Mode): string {
+  if (mode === 'all') return 'Unified across YouTube live sets, songs, and Spotify streams.'
   if (mode === 'spotify') return 'From your Spotify privacy streaming history.'
   if (mode === 'combined') return 'From set tracklists and song-like YouTube plays.'
   return 'Pulled from the tracklists inside your live sets.'
 }
 
+function songSubtitle(mode: Mode): string {
+  if (mode === 'all') return 'Matched across YouTube live sets, songs, and Spotify plays.'
+  if (mode === 'spotify') return 'Counted from Spotify plays — not merged with YouTube yet.'
+  return 'Where each track showed up in your year.'
+}
+
 function rhythmSubtitle(mode: Mode, year: number): string {
+  if (mode === 'all') {
+    return `How your ${year} YouTube and Spotify listening rose and peaked month by month.`
+  }
   if (mode === 'spotify') {
     return `How your ${year} Spotify streams rose and peaked month by month.`
   }
@@ -92,7 +134,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
   return (
     <div>
       <StorySection
-        eyebrow="Your year"
+        eyebrow={hoursEyebrow(mode)}
         title="Hours in the booth"
         subtitle={hoursSubtitle(mode, year)}
       >
@@ -120,9 +162,11 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
               <p className="text-sm text-fog">
                 {isSpotify
                   ? 'tracks streamed'
-                  : mode === 'combined'
-                    ? 'tracks in rotation'
-                    : 'tracks from setlists'}
+                  : mode === 'all'
+                    ? 'tracks across platforms'
+                    : mode === 'combined'
+                      ? 'tracks in rotation'
+                      : 'tracks from setlists'}
               </p>
             </div>
             {isSpotify && (
@@ -304,29 +348,14 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
               key: artist.name,
               rank: i + 1,
               primary: artist.name,
-              secondary: artist.sources.map((s, idx) => (
-                <Chip
-                  key={`${artist.name}-${s}-${idx}`}
-                  tone={s === 'yt_music' || s === 'spotify' ? 'teal' : 'acid'}
-                >
-                  {s === 'yt_music' ? 'Song' : s === 'spotify' ? 'Spotify' : 'Live sets'}
-                </Chip>
-              )),
+              secondary: <SourceBadges sources={artist.sources} keyPrefix={`artist-${artist.name}`} />,
               meta: formatPlays(artist.play_count),
             }))}
           />
         )}
       </StorySection>
 
-      <StorySection
-        eyebrow="On repeat"
-        title="Top 10 songs"
-        subtitle={
-          isSpotify
-            ? 'Counted from Spotify plays — not merged with YouTube yet.'
-            : 'Where each track showed up in your year.'
-        }
-      >
+      <StorySection eyebrow="On repeat" title="Top 10 songs" subtitle={songSubtitle(mode)}>
         {data.top_songs.length === 0 ? (
           <EmptyListMessage message="No individual songs found for this listening mode yet." />
         ) : (
@@ -334,6 +363,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
             items={data.top_songs.map((song, i) => {
               const remixLabel = song.remix_artist ? formatRemixLabel(song.remix_artist) : ''
               const fullTitle = remixLabel ? `${song.title} ${remixLabel}` : song.title
+              const hasSources = Boolean(song.sources && song.sources.length > 0)
               return {
                 key: `${song.artist}-${song.title}-${i}`,
                 rank: i + 1,
@@ -347,7 +377,14 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
                 secondary: (
                   <>
                     <span>{song.artist}</span>
-                    <Chip tone={songBadgeTone(song.badge)}>{badgeLabel(song.badge)}</Chip>
+                    {hasSources && song.sources ? (
+                      <SourceBadges
+                        sources={song.sources}
+                        keyPrefix={`song-${song.artist}-${song.title}-${i}`}
+                      />
+                    ) : (
+                      <Chip tone={songBadgeTone(song.badge)}>{badgeLabel(song.badge)}</Chip>
+                    )}
                   </>
                 ),
                 meta: formatPlays(song.play_count),

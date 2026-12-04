@@ -239,4 +239,30 @@ describe('ShareStories', () => {
       'wrapped-2025-03-recap.png',
     ])
   })
+
+  it('renders unified YouTube + Spotify story footer in all mode', async () => {
+    const user = userEvent.setup()
+    const data = makeWrappedFixture({
+      summary: {
+        mode: 'all',
+        year: 2025,
+        total_hours: 40.5,
+        total_listens: 240,
+        sets_played: 6,
+        tracks_played: 210,
+        unique_artists: 42,
+        unique_songs: 98,
+      },
+    })
+
+    render(<ShareStories open onClose={vi.fn()} data={data} mode="all" />)
+
+    expect(within(getStage()).getByText('Year in review · EDM · YouTube + Spotify')).toBeInTheDocument()
+    expect(within(getStage()).getByText('All Music')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() => {
+      expect(within(getStage()).getByText('EDM · YouTube + Spotify · 2025')).toBeInTheDocument()
+    })
+  })
 })
