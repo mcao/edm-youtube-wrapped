@@ -102,6 +102,8 @@ Prominent toggle:
 
 Story sections: total hours, top sets, top DJs, top artists, top songs (with live / YT Music / both badges), genre chart.
 
+**Share stories:** open *Share stories* for vertical 9:16 slides of key stats. Download the current (or all) slides as PNG, or use *Print / PDF* for a print-friendly share sheet.
+
 ## Project layout
 
 ```

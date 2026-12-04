@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useState } from 'react'
 import { Atmosphere } from './components/Atmosphere'
 import { ModeToggle } from './components/ModeToggle'
+import { ShareStories } from './components/ShareStories'
 import { WrappedStory } from './components/WrappedStory'
 import { fetchWrapped } from './lib/api'
 import type { Mode, WrappedResponse } from './lib/types'
@@ -11,6 +12,7 @@ export default function App() {
   const [data, setData] = useState<WrappedResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [shareOpen, setShareOpen] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -62,7 +64,17 @@ export default function App() {
           </p>
         </motion.div>
 
-        <ModeToggle mode={mode} onChange={setMode} />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <ModeToggle mode={mode} onChange={setMode} />
+          <button
+            type="button"
+            disabled={!data || loading}
+            onClick={() => setShareOpen(true)}
+            className="shrink-0 rounded-full border border-acid/40 bg-acid/10 px-5 py-2.5 text-xs font-bold tracking-wide text-acid transition enabled:hover:bg-acid enabled:hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Share stories
+          </button>
+        </div>
       </header>
 
       <main>
@@ -117,6 +129,15 @@ uvicorn app.main:app --reload --port 8000`}
         Built for local Takeout → enrich → wrap. Drop real history at{' '}
         <code className="text-fog">data/watch-history.json</code>.
       </footer>
+
+      {data && (
+        <ShareStories
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          data={data}
+          mode={mode}
+        />
+      )}
     </div>
   )
 }

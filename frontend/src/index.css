@@ -37,3 +37,64 @@ body {
   background: color-mix(in oklab, var(--color-acid) 55%, transparent);
   color: var(--color-ink);
 }
+
+/* Off-screen bank used for PNG capture; becomes the print layout. */
+.share-export-bank {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  pointer-events: none;
+}
+
+.share-export-slide {
+  width: 320px;
+}
+
+@media print {
+  @page {
+    size: 1080px 1920px;
+    margin: 0;
+  }
+
+  html.printing-stories body * {
+    visibility: hidden !important;
+  }
+
+  html.printing-stories .share-export-bank,
+  html.printing-stories .share-export-bank * {
+    visibility: visible !important;
+  }
+
+  html.printing-stories .share-export-bank {
+    position: static !important;
+    left: auto !important;
+    width: 100% !important;
+    gap: 0 !important;
+    background: #0a0c10;
+  }
+
+  html.printing-stories .share-export-slide {
+    width: 100% !important;
+    max-width: none !important;
+    break-after: page;
+    page-break-after: always;
+  }
+
+  html.printing-stories .share-export-slide:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  html.printing-stories .story-slide {
+    border-radius: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 100vh;
+  }
+}
