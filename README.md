@@ -1,12 +1,13 @@
 # 2026 Music Wrapped
 
-Local Spotify-Wrapped-style year-in-review for EDM listening on YouTube / YouTube Music.
+Local Spotify-Wrapped-style year-in-review for EDM listening on YouTube / YouTube Music **and** Spotify (privacy export). Cross-source song merge is **not** in this phase — modes stay side-by-side.
 
 Monorepo:
 
-- `backend/` — FastAPI stats API + Takeout ingest / enrichment pipeline
+- `backend/` — FastAPI stats API + Takeout / Spotify ingest + enrichment pipeline
 - `frontend/` — React + Vite + Tailwind + Recharts + Framer Motion dashboard
-- `data/fixtures/` — synthetic Takeout + enrichment so demos run without Google Takeout
+- `data/fixtures/` — synthetic Takeout + Spotify export + enrichment so demos run without personal data
+- `data/spotify/` — drop folder for your Spotify privacy JSON (gitignored; see README there)
 - `wrapped.db` — SQLite cache (gitignored), created by ingest
 
 ## Quick start (Docker Compose)
@@ -82,8 +83,8 @@ uvicorn app.main:app --reload --port 8000
 
 API:
 
-- `GET /api/health`
-- `GET /api/wrapped?mode=live_sets|combined`
+- `GET /api/health` — includes `spotify_listen_count` and `available_modes`
+- `GET /api/wrapped?mode=live_sets|combined|spotify`
 
 ### 2. Frontend
 
@@ -130,11 +131,19 @@ Optional:
 Run from `backend/` (so `python -m ingest` resolves):
 
 ```bash
-# Demo / tests — synthetic history + enrichment
+# Demo / tests — synthetic YouTube + Spotify history + enrichment
 python -m ingest --fixture
 
 # Real Takeout (after you drop the file in)
 python -m ingest --input ../data/watch-history.json
+
+# Real Spotify privacy export (no Spotify API secrets)
+python -m ingest --spotify
+python -m ingest --spotify ../data/spotify
+python -m ingest --spotify /path/to/Streaming_History_Audio_2025-2026_0.json
+
+# Both (Takeout path + Spotify drop folder)
+python -m ingest --input ../data/watch-history.json --spotify
 
 # Force offline heuristics even if keys exist
 python -m ingest --input ../data/watch-history.json --offline
@@ -163,16 +172,27 @@ Genre tags/genres from MusicBrainz are CC BY-NC-SA — fine for personal non-com
 3. Fill `.env` with `YOUTUBE_API_KEY` and `GEMINI_API_KEY` (MusicBrainz needs no key)
 4. `cd backend && python -m ingest --input ../data/watch-history.json`
 
-See also `data/fixtures/README.md`.
+### Dropping in Spotify privacy export
+
+1. Open [spotify.com/account/privacy](https://www.spotify.com/account/privacy/) → **Download your data**
+2. Request **Extended streaming history** (preferred; up to ~30 days) and/or **Account data** (faster year slice)
+3. Unzip the email download and copy audio streaming JSON into **`data/spotify/`**
+   - Extended: `Streaming_History_Audio_YYYY-YYYY_N.json` (legacy: `endsong_N.json`)
+   - Account: `StreamingHistory_music_N.json` (legacy: `StreamingHistoryN.json`)
+4. `cd backend && python -m ingest --spotify`  
+   Filters to **2026**, drops plays **&lt; 45s**, ignores podcasts/video history. No Spotify client secrets.
+
+See `data/spotify/README.md` and `data/fixtures/README.md`.
 
 ## Frontend modes
 
-Prominent toggle:
+Prominent toggle (Spotify appears when `spotify_listens` exist, e.g. after `--fixture` or `--spotify`):
 
 - **YouTube Live Sets Only** → `mode=live_sets`
 - **Live Sets + Songs** → `mode=combined` (includes `yt_music` song-like videos)
+- **Spotify** → `mode=spotify` (privacy export only; not merged with YouTube)
 
-Story sections: total hours, top sets, top DJs, top artists, top songs (with live / song / both badges), genre chart.
+Story sections: total hours, top sets, top DJs (YouTube modes), top artists, top songs (with live / song / both / Spotify badges), genre chart.
 
 **Share stories:** open *Share stories* for vertical 9:16 slides of key stats. Download the current (or all) slides as PNG, or use *Print / PDF* for a print-friendly share sheet.
 
@@ -187,7 +207,8 @@ backend/
   requirements.txt
 frontend/        # Vite React app (+ nginx Dockerfile for Compose)
 data/
-  fixtures/      # synthetic Takeout + enrichment
+  fixtures/            # synthetic Takeout + Spotify + enrichment
+  spotify/             # your Spotify export JSON (gitignored; README tracked)
   watch-history.json   # your real Takeout (gitignored)
 docker-compose.yml
 .env.example

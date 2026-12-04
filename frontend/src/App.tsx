@@ -4,15 +4,36 @@ import { Atmosphere } from './components/Atmosphere'
 import { ModeToggle } from './components/ModeToggle'
 import { ShareStories } from './components/ShareStories'
 import { WrappedStory } from './components/WrappedStory'
-import { fetchWrapped } from './lib/api'
+import { fetchHealth, fetchWrapped } from './lib/api'
 import type { Mode, WrappedResponse } from './lib/types'
+
+const DEFAULT_MODES: Mode[] = ['live_sets', 'combined']
 
 export default function App() {
   const [mode, setMode] = useState<Mode>('live_sets')
+  const [availableModes, setAvailableModes] = useState<Mode[]>(DEFAULT_MODES)
   const [data, setData] = useState<WrappedResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [shareOpen, setShareOpen] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchHealth()
+      .then((health) => {
+        if (cancelled) return
+        const modes =
+          health.available_modes?.length > 0 ? health.available_modes : DEFAULT_MODES
+        setAvailableModes(modes)
+        setMode((current) => (modes.includes(current) ? current : modes[0]))
+      })
+      .catch(() => {
+        if (!cancelled) setAvailableModes(DEFAULT_MODES)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -45,7 +66,7 @@ export default function App() {
           <p className="text-xs font-semibold uppercase tracking-[0.28em] text-fog">
             Year in review
           </p>
-          <p className="text-xs text-fog/80">EDM · YouTube</p>
+          <p className="text-xs text-fog/80">EDM · YouTube · Spotify</p>
         </div>
 
         <motion.div
@@ -60,12 +81,12 @@ export default function App() {
           </h1>
           <p className="mt-5 max-w-xl text-base text-fog sm:text-lg">
             Your festival booths, boiler rooms, and late-night queues — scored from YouTube
-            listening.
+            and Spotify listening.
           </p>
         </motion.div>
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <ModeToggle mode={mode} onChange={setMode} />
+          <ModeToggle mode={mode} onChange={setMode} availableModes={availableModes} />
           <button
             type="button"
             disabled={!data || loading}
@@ -126,8 +147,9 @@ uvicorn app.main:app --reload --port 8000`}
       </main>
 
       <footer className="mx-auto max-w-5xl px-5 py-12 text-sm text-fog/70">
-        Built for local Takeout → enrich → wrap. Drop real history at{' '}
-        <code className="text-fog">data/watch-history.json</code>.
+        Built for local Takeout / Spotify export → enrich → wrap. Drop YouTube history at{' '}
+        <code className="text-fog">data/watch-history.json</code> and Spotify JSON under{' '}
+        <code className="text-fog">data/spotify/</code>.
       </footer>
 
       {data && (

@@ -29,6 +29,8 @@ out/
 wrapped.db
 wrapped.db-*
 data/watch-history.json
+data/spotify/**
+!data/spotify/README.md
 !data/fixtures/
 
 # Logs / cache

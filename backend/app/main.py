@@ -8,7 +8,14 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from .db import connect, db_path, init_db
+from .db import (
+    available_modes,
+    connect,
+    count_spotify_listens,
+    count_youtube_listens,
+    db_path,
+    init_db,
+)
 from .models import Mode, WrappedResponse
 from .stats import build_wrapped
 
@@ -17,7 +24,7 @@ load_dotenv(REPO_ROOT / ".env")
 
 app = FastAPI(
     title="2026 Music Wrapped",
-    description="Aggregated EDM listening stats from YouTube Takeout + enrichment.",
+    description="Aggregated EDM listening stats from YouTube Takeout + Spotify export.",
     version="1.0.0",
 )
 
@@ -40,11 +47,16 @@ def health() -> dict:
     path = db_path()
     exists = path.exists()
     listen_count = 0
+    spotify_listen_count = 0
+    modes: list[str] = []
     if exists:
+        # Ensure Spotify tables exist on older DBs before counting.
+        init_db(path)
         conn = connect(path)
         try:
-            row = conn.execute("SELECT COUNT(*) AS c FROM listens").fetchone()
-            listen_count = int(row["c"] if row else 0)
+            listen_count = count_youtube_listens(conn)
+            spotify_listen_count = count_spotify_listens(conn)
+            modes = available_modes(conn)
         finally:
             conn.close()
     return {
@@ -52,6 +64,8 @@ def health() -> dict:
         "db_path": str(path),
         "db_exists": exists,
         "listen_count": listen_count,
+        "spotify_listen_count": spotify_listen_count,
+        "available_modes": modes,
     }
 
 
@@ -59,7 +73,11 @@ def health() -> dict:
 def wrapped(
     mode: Mode = Query(
         default="live_sets",
-        description="live_sets = YouTube Live Sets Only; combined = Live Sets + Songs (yt_music)",
+        description=(
+            "live_sets = YouTube Live Sets Only; "
+            "combined = Live Sets + Songs (yt_music); "
+            "spotify = Spotify privacy export only (no YT merge)"
+        ),
     ),
 ) -> WrappedResponse:
     path = db_path()
@@ -68,10 +86,23 @@ def wrapped(
             status_code=404,
             detail="wrapped.db not found. Run ingest first (see README).",
         )
+    init_db(path)
     conn = connect(path)
     try:
-        row = conn.execute("SELECT COUNT(*) AS c FROM listens").fetchone()
-        if not row or int(row["c"]) == 0:
+        yt_count = count_youtube_listens(conn)
+        spotify_count = count_spotify_listens(conn)
+
+        if mode == "spotify":
+            if spotify_count == 0:
+                raise HTTPException(
+                    status_code=404,
+                    detail=(
+                        "No Spotify listens in wrapped.db. "
+                        "Drop export under data/spotify/ and run: "
+                        "python -m ingest --spotify"
+                    ),
+                )
+        elif yt_count == 0:
             raise HTTPException(
                 status_code=404,
                 detail="No listens in wrapped.db. Run: python -m ingest --fixture",

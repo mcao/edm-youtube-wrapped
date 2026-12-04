@@ -92,6 +92,28 @@ CREATE TABLE IF NOT EXISTS comments_cache (
     fetched_at TEXT NOT NULL
 );
 
+-- Spotify privacy export (parallel to YouTube tables; no cross-source merge in v1)
+CREATE TABLE IF NOT EXISTS spotify_tracks (
+    spotify_track_id TEXT PRIMARY KEY,
+    track_uri TEXT,
+    track_name TEXT NOT NULL,
+    artist_name TEXT NOT NULL,
+    album_name TEXT,
+    remix_artist TEXT
+);
+
+CREATE TABLE IF NOT EXISTS spotify_listens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    spotify_track_id TEXT NOT NULL REFERENCES spotify_tracks(spotify_track_id),
+    listened_at TEXT NOT NULL,
+    duration_seconds INTEGER NOT NULL,
+    ms_played INTEGER NOT NULL,
+    skipped INTEGER,
+    platform TEXT,
+    source_file TEXT,
+    UNIQUE(spotify_track_id, listened_at)
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -112,3 +134,26 @@ def init_db(path: Path | None = None) -> Path:
         conn.executescript(SCHEMA_SQL)
         _migrate_videos(conn)
     return target
+
+
+def count_youtube_listens(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT COUNT(*) AS c FROM listens").fetchone()
+    return int(row["c"] if row else 0)
+
+
+def count_spotify_listens(conn: sqlite3.Connection) -> int:
+    try:
+        row = conn.execute("SELECT COUNT(*) AS c FROM spotify_listens").fetchone()
+    except sqlite3.OperationalError:
+        return 0
+    return int(row["c"] if row else 0)
+
+
+def available_modes(conn: sqlite3.Connection) -> list[str]:
+    """Modes the API/UI can offer based on what is in the DB."""
+    modes: list[str] = []
+    if count_youtube_listens(conn) > 0:
+        modes.extend(["live_sets", "combined"])
+    if count_spotify_listens(conn) > 0:
+        modes.append("spotify")
+    return modes
