@@ -171,7 +171,13 @@ function ShareStoriesDialog({
               transition={{ duration: 0.28 }}
             >
               {active && (
-                <StorySlideCard slide={active} index={index} total={slides.length} year={year} />
+                <StorySlideCard
+                  slide={active}
+                  index={index}
+                  total={slides.length}
+                  year={year}
+                  mode={mode}
+                />
               )}
             </motion.div>
           </AnimatePresence>
@@ -220,7 +226,13 @@ function ShareStoriesDialog({
               exportRefs.current[i] = el
             }}
           >
-            <StorySlideCard slide={slide} index={i} total={slides.length} year={year} />
+            <StorySlideCard
+              slide={slide}
+              index={i}
+              total={slides.length}
+              year={year}
+              mode={mode}
+            />
           </div>
         ))}
       </div>
@@ -241,7 +253,14 @@ export function ShareStories({
 }) {
   return (
     <AnimatePresence>
-      {open && <ShareStoriesDialog key={mode} onClose={onClose} data={data} mode={mode} />}
+      {open && (
+        <ShareStoriesDialog
+          key={`${mode}:${data.summary.year ?? 'default'}`}
+          onClose={onClose}
+          data={data}
+          mode={mode}
+        />
+      )}
     </AnimatePresence>
   )
 }

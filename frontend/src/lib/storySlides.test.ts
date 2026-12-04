@@ -480,4 +480,87 @@ describe('buildStorySlides', () => {
       'Peak month · October (19.5h)',
     ])
   })
+
+  it('builds the full cross-platform deck for all mode with unified eyebrow, sources, and footer labels', () => {
+    const data = makeWrappedData({
+      summary: {
+        mode: 'all',
+        year: 2026,
+        total_hours: 84.6,
+        total_listens: 520,
+        sets_played: 10,
+        tracks_played: 430,
+        unique_artists: 64,
+        unique_songs: 175,
+      },
+      top_artists: [
+        {
+          name: 'Fred again..',
+          play_count: 32,
+          total_seconds: 9600,
+          sources: ['live_set', 'yt_music', 'spotify'],
+        },
+      ],
+      top_songs: [
+        {
+          artist: 'Dom Dolla',
+          title: 'Rhyme Dust',
+          remix_artist: null,
+          play_count: 19,
+          total_seconds: 4200,
+          badge: 'all',
+          sources: ['live_set', 'spotify'],
+        },
+      ],
+      top_festivals: [
+        {
+          name: 'Tomorrowland',
+          set_count: 3,
+          listen_count: 7,
+          total_seconds: 10800,
+          djs: ['Charlotte de Witte'],
+        },
+      ],
+    })
+
+    const slides = buildStorySlides(data, 'all')
+
+    expect(slides.map((s) => s.id)).toEqual([
+      'cover',
+      'hours',
+      'top-set',
+      'top-dj',
+      'top-festival',
+      'top-artist',
+      'top-song',
+      'genres',
+      'recap',
+    ])
+
+    expect(slides.find((s) => s.id === 'cover')).toMatchObject({
+      eyebrow: 'Year in review · EDM · YouTube + Spotify',
+      title: '2026 Music Wrapped',
+      accent: 'All Music',
+    })
+    expect(slides.find((s) => s.id === 'hours')).toMatchObject({
+      eyebrow: 'All platforms',
+      accent: '85',
+      stats: [
+        { label: 'sets played', value: '10' },
+        { label: 'tracks across platforms', value: '430' },
+      ],
+    })
+    expect(slides.find((s) => s.id === 'top-artist')).toMatchObject({
+      accent: 'Fred again..',
+      lines: ['Live Sets · Songs · Spotify', '32 plays'],
+    })
+    expect(slides.find((s) => s.id === 'top-song')).toMatchObject({
+      accent: 'Rhyme Dust',
+      lines: ['Dom Dolla', 'Live Sets · Spotify', '19 plays'],
+    })
+    expect(slides.find((s) => s.id === 'recap')).toMatchObject({
+      title: '2026 in one hit',
+      footnote: 'All Music',
+    })
+  })
 })

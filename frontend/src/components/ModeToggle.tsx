@@ -5,6 +5,7 @@ const ALL_OPTIONS: { id: Mode; label: string }[] = [
   { id: 'live_sets', label: 'YouTube Live Sets Only' },
   { id: 'combined', label: 'Live Sets + Songs' },
   { id: 'spotify', label: 'Spotify' },
+  { id: 'all', label: 'All Music' },
 ]
 
 export function ModeToggle({

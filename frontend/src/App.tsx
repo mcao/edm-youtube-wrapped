@@ -1,6 +1,7 @@
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Atmosphere } from './components/Atmosphere'
+import { ImportDrawer } from './components/ImportDrawer'
 import { ModeToggle } from './components/ModeToggle'
 import { ShareStories } from './components/ShareStories'
 import { WrappedStory } from './components/WrappedStory'
@@ -33,19 +34,41 @@ function toApiError(err: unknown): ApiError {
   return new ApiError('Unexpected error while loading wrapped stats.', 'server')
 }
 
+function makeCacheKey(mode: Mode, selectedYear: number | undefined): string {
+  return `${mode}:${selectedYear ?? 'default'}`
+}
+
+function normalizeAvailableYears(years?: number[]): number[] {
+  if (!Array.isArray(years) || years.length === 0) return []
+  return Array.from(
+    new Set(years.filter((y) => typeof y === 'number' && Number.isFinite(y) && y > 0)),
+  ).sort((a, b) => b - a)
+}
+
 export default function App() {
   const [mode, setMode] = useState<Mode>('live_sets')
   const [availableModes, setAvailableModes] = useState<Mode[]>(DEFAULT_MODES)
-  const cacheRef = useRef<Partial<Record<Mode, WrappedResponse>>>({})
-  const [cachedByMode, setCachedByMode] = useState<Partial<Record<Mode, WrappedResponse>>>({})
-  const [errorsByMode, setErrorsByMode] = useState<Partial<Record<Mode, ApiError>>>({})
+  const [availableYears, setAvailableYears] = useState<number[]>([])
+  const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined)
+  const cacheRef = useRef<Record<string, WrappedResponse>>({})
+  const [cachedByKey, setCachedByKey] = useState<Record<string, WrappedResponse>>({})
+  const [errorsByKey, setErrorsByKey] = useState<Record<string, ApiError>>({})
   const [retryNonce, setRetryNonce] = useState(0)
   const [shareOpen, setShareOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const yearSelectId = useId()
 
-  const data = cachedByMode[mode] ?? null
-  const error = data ? null : (errorsByMode[mode] ?? null)
+  const cacheKey = makeCacheKey(mode, selectedYear)
+  const data = cachedByKey[cacheKey] ?? null
+  const error = data ? null : (errorsByKey[cacheKey] ?? null)
   const loading = !data && !error
-  const year = resolveWrappedYear(data?.summary.year)
+  const year = resolveWrappedYear(selectedYear ?? data?.summary.year)
+
+  const activeSelectYear =
+    selectedYear ??
+    (data?.summary.year && availableYears.includes(data.summary.year)
+      ? data.summary.year
+      : availableYears[0])
 
   useEffect(() => {
     document.title = `${year} Music Wrapped`
@@ -59,10 +82,18 @@ export default function App() {
           health.available_modes?.length > 0 ? health.available_modes : DEFAULT_MODES
         setAvailableModes(modes)
         setMode((current) => (modes.includes(current) ? current : modes[0]))
+
+        const years = normalizeAvailableYears(health.available_years)
+        setAvailableYears(years)
+        setSelectedYear((current) => {
+          if (current === undefined) return undefined
+          return years.includes(current) ? current : undefined
+        })
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return
         setAvailableModes(DEFAULT_MODES)
+        setAvailableYears([])
       })
     return () => {
       controller.abort()
@@ -70,44 +101,65 @@ export default function App() {
   }, [retryNonce])
 
   useEffect(() => {
-    if (cacheRef.current[mode]) return
+    if (cacheRef.current[cacheKey]) return
 
     const controller = new AbortController()
-    fetchWrapped(mode, controller.signal)
+    fetchWrapped(mode, controller.signal, selectedYear)
       .then((payload) => {
-        cacheRef.current[mode] = payload
-        setCachedByMode((prev) => ({ ...prev, [mode]: payload }))
-        setErrorsByMode((prev) => {
-          if (!prev[mode]) return prev
+        cacheRef.current[cacheKey] = payload
+        const resolvedYearKey =
+          selectedYear === undefined && typeof payload.summary.year === 'number'
+            ? makeCacheKey(mode, payload.summary.year)
+            : null
+        if (resolvedYearKey) {
+          cacheRef.current[resolvedYearKey] = payload
+        }
+
+        setCachedByKey((prev) => {
+          const next = { ...prev, [cacheKey]: payload }
+          if (resolvedYearKey) {
+            next[resolvedYearKey] = payload
+          }
+          return next
+        })
+        setErrorsByKey((prev) => {
+          if (!prev[cacheKey]) return prev
           const next = { ...prev }
-          delete next[mode]
+          delete next[cacheKey]
           return next
         })
       })
       .catch((err: unknown) => {
         if (isAbortError(err)) return
-        setErrorsByMode((prev) => ({ ...prev, [mode]: toApiError(err) }))
+        setErrorsByKey((prev) => ({ ...prev, [cacheKey]: toApiError(err) }))
       })
 
     return () => {
       controller.abort()
     }
-  }, [mode, retryNonce])
+  }, [cacheKey, mode, selectedYear, retryNonce])
 
   function handleRetry() {
-    delete cacheRef.current[mode]
-    setCachedByMode((prev) => {
-      if (!prev[mode]) return prev
+    delete cacheRef.current[cacheKey]
+    setCachedByKey((prev) => {
+      if (!prev[cacheKey]) return prev
       const next = { ...prev }
-      delete next[mode]
+      delete next[cacheKey]
       return next
     })
-    setErrorsByMode((prev) => {
-      if (!prev[mode]) return prev
+    setErrorsByKey((prev) => {
+      if (!prev[cacheKey]) return prev
       const next = { ...prev }
-      delete next[mode]
+      delete next[cacheKey]
       return next
     })
+    setRetryNonce((n) => n + 1)
+  }
+
+  function handleImportComplete() {
+    cacheRef.current = {}
+    setCachedByKey({})
+    setErrorsByKey({})
     setRetryNonce((n) => n + 1)
   }
 
@@ -140,16 +192,47 @@ export default function App() {
             </p>
           </motion.div>
 
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <ModeToggle mode={mode} onChange={setMode} availableModes={availableModes} />
-            <button
-              type="button"
-              disabled={!data || loading}
-              onClick={() => setShareOpen(true)}
-              className="shrink-0 rounded-full border border-acid/40 bg-acid/10 px-5 py-2.5 text-xs font-bold tracking-wide text-acid transition enabled:hover:bg-acid enabled:hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Share stories
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {availableYears.length > 1 && activeSelectYear !== undefined && (
+                <div className="shrink-0">
+                  <label htmlFor={yearSelectId} className="sr-only">
+                    Wrapped year
+                  </label>
+                  <select
+                    id={yearSelectId}
+                    value={activeSelectYear}
+                    onChange={(e) => setSelectedYear(Number(e.target.value))}
+                    className="rounded-full border border-white/15 bg-ink-soft px-4 py-2.5 text-xs font-semibold tracking-wide text-paper transition hover:border-white/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+                  >
+                    {availableYears.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="shrink-0 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold tracking-wide text-paper transition hover:border-white/30 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+              >
+                Data / Import
+              </button>
+
+              <button
+                type="button"
+                disabled={!data || loading}
+                onClick={() => setShareOpen(true)}
+                className="shrink-0 rounded-full border border-acid/40 bg-acid/10 px-5 py-2.5 text-xs font-bold tracking-wide text-acid transition enabled:hover:bg-acid enabled:hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Share stories
+              </button>
+            </div>
           </div>
         </header>
 
@@ -187,7 +270,7 @@ export default function App() {
                 </p>
                 <p className="mt-3 text-fog">{error.message}</p>
 
-                <div className="mt-6">
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={handleRetry}
@@ -195,6 +278,15 @@ export default function App() {
                   >
                     Retry
                   </button>
+                  {error.kind === 'not_found' && (
+                    <button
+                      type="button"
+                      onClick={() => setImportOpen(true)}
+                      className="rounded-full border border-white/20 bg-white/[0.04] px-5 py-2.5 text-xs font-semibold tracking-wide text-paper transition hover:border-acid/50 hover:text-acid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink"
+                    >
+                      Import data in browser
+                    </button>
+                  )}
                 </div>
 
                 {error.kind === 'not_found' && (
@@ -248,6 +340,13 @@ export default function App() {
             mode={mode}
           />
         )}
+
+        <ImportDrawer
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          defaultYear={year}
+          onImportComplete={handleImportComplete}
+        />
       </div>
     </MotionConfig>
   )
