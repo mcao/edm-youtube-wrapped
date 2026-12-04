@@ -1,0 +1,68 @@
+"""API response models."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+Mode = Literal["live_sets", "combined"]
+
+
+class SummaryStats(BaseModel):
+    mode: Mode
+    total_hours: float
+    total_listens: int
+    sets_played: int
+    tracks_played: int
+    unique_artists: int
+    unique_songs: int
+
+
+class TopSet(BaseModel):
+    video_id: str
+    title: str
+    event_name: str | None = None
+    channel_title: str | None = None
+    thumbnail_url: str | None = None
+    listen_count: int
+    total_seconds: int
+    performing_djs: list[str] = Field(default_factory=list)
+
+
+class TopDJ(BaseModel):
+    name: str
+    set_count: int
+    listen_count: int
+    total_seconds: int
+
+
+class TopArtist(BaseModel):
+    name: str
+    play_count: int
+    total_seconds: int
+    sources: list[str] = Field(default_factory=list)
+
+
+class TopSong(BaseModel):
+    artist: str
+    title: str
+    remix_artist: str | None = None
+    play_count: int
+    total_seconds: int
+    badge: Literal["live_sets", "yt_music", "both"]
+
+
+class GenreSlice(BaseModel):
+    genre: str
+    weight: float
+    share: float
+
+
+class WrappedResponse(BaseModel):
+    summary: SummaryStats
+    top_sets: list[TopSet]
+    top_djs: list[TopDJ]
+    top_artists: list[TopArtist]
+    top_songs: list[TopSong]
+    top_genres: list[GenreSlice]

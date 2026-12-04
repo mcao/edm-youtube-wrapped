@@ -2,6 +2,16 @@
 node_modules/
 .pnp
 .pnp.js
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Build
 dist/
@@ -14,6 +24,12 @@ out/
 .env
 .env.*
 !.env.example
+
+# Data / cache
+wrapped.db
+wrapped.db-*
+data/watch-history.json
+!data/fixtures/
 
 # Logs / cache
 npm-debug.log*
@@ -34,3 +50,5 @@ Thumbs.db
 # Test / coverage
 coverage/
 .nyc_output/
+htmlcov/
+.coverage

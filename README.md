@@ -1,3 +1,116 @@
-# EDM YouTube Wrapped
+# 2026 Music Wrapped
 
-A year-in-review experience for EDM YouTube listening: top tracks, artists, and moments, in a shareable wrapped format.
+Local Spotify-Wrapped-style year-in-review for EDM listening on YouTube / YouTube Music.
+
+Monorepo:
+
+- `backend/` — FastAPI stats API + Takeout ingest / enrichment pipeline
+- `frontend/` — React + Vite + Tailwind + Recharts + Framer Motion dashboard
+- `data/fixtures/` — synthetic Takeout + enrichment so demos run without Google Takeout
+- `wrapped.db` — SQLite cache (gitignored), created by ingest
+
+## Quick start (fixture demo)
+
+### 1. Backend
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+
+# Build SQLite from synthetic fixtures (no API keys required)
+python -m ingest --fixture
+
+# Serve API
+uvicorn app.main:app --reload --port 8000
+```
+
+API:
+
+- `GET /api/health`
+- `GET /api/wrapped?mode=live_sets|combined`
+
+### 2. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` → `http://127.0.0.1:8000`.
+
+## Environment variables
+
+Copy `.env.example` → `.env` (never commit real keys):
+
+| Variable | Used for |
+|----------|----------|
+| `YOUTUBE_API_KEY` | YouTube Data API v3 — snippet, contentDetails, top comments |
+| `GEMINI_API_KEY` | Gemini structured outputs for live-set DJs / event / tracklist |
+| `LASTFM_API_KEY` | Last.fm genre tags (normalized to clean EDM subgenres) |
+
+Optional:
+
+- `WRAPPED_DB_PATH` — override SQLite path (default: repo-root `wrapped.db`)
+- `WATCH_HISTORY_PATH` — documented default Takeout path: `data/watch-history.json`
+
+## Ingest CLI
+
+Run from `backend/` (so `python -m ingest` resolves):
+
+```bash
+# Demo / tests — synthetic history + enrichment
+python -m ingest --fixture
+
+# Real Takeout (after you drop the file in)
+python -m ingest --input ../data/watch-history.json
+
+# Force offline heuristics even if keys exist
+python -m ingest --input ../data/watch-history.json --offline
+```
+
+### Pipeline behavior
+
+1. Load `watch-history.json`, keep **2026** entries, estimate listen duration from consecutive timestamp deltas, drop listens estimated **&lt; 45s**
+2. YouTube Data API — unique video IDs → snippet + contentDetails + top comments (cached in SQLite)
+3. Classify:
+   - `live_set` — duration **&gt; 25m** AND title/description matches live set / festival / mix keywords
+   - `yt_music` — header `YouTube Music` **or** `music.youtube.com` URL, AND duration **&lt; 12m**
+4. Live sets — timestamps from description (or highest-timestamp top comment) → Gemini structured parse (`performing_djs`, `event_name`, `tracks`)
+5. Last.fm — genre tags, normalized into clean EDM / music subgenres
+6. Persist everything in `wrapped.db`; re-runs **skip** already-fetched YouTube / Gemini / genre work
+
+### Dropping in real Takeout later
+
+1. Google Takeout → YouTube → download `watch-history.json`
+2. Place it at **`data/watch-history.json`** (or pass `--input`)
+3. Fill `.env` with the three API keys
+4. `cd backend && python -m ingest --input ../data/watch-history.json`
+
+See also `data/fixtures/README.md`.
+
+## Frontend modes
+
+Prominent toggle:
+
+- **YouTube Live Sets Only** → `mode=live_sets`
+- **Live Sets + YT Music** → `mode=combined`
+
+Story sections: total hours, top sets, top DJs, top artists, top songs (with live / YT Music / both badges), genre chart.
+
+## Project layout
+
+```
+backend/
+  app/           # FastAPI + stats
+  ingest/        # CLI + enrichment modules
+  requirements.txt
+frontend/        # Vite React app
+data/
+  fixtures/      # synthetic Takeout + enrichment
+  watch-history.json   # your real Takeout (gitignored)
+.env.example
+wrapped.db       # generated (gitignored)
+```
