@@ -660,7 +660,7 @@ def test_m4_api_health_no_db_path_and_cors_and_sqlite_error_handling(
         assert body["listen_count"] == 0
         assert not missing_db.exists()
 
-        # CORS preflight: allow_credentials=False, allow_methods=["GET"]
+        # CORS preflight: allow_credentials=False, allow_methods=["GET", "POST"]
         preflight = client.options(
             "/api/health",
             headers={
@@ -669,7 +669,7 @@ def test_m4_api_health_no_db_path_and_cors_and_sqlite_error_handling(
             },
         )
         assert preflight.headers.get("access-control-allow-credentials") is None
-        assert preflight.headers.get("access-control-allow-methods") == "GET"
+        assert preflight.headers.get("access-control-allow-methods") == "GET, POST"
 
     # 2) Corrupt DB: /api/health and /api/wrapped catch sqlite3.Error -> clean 503 JSON
     corrupt_db = tmp_path / "corrupt.db"

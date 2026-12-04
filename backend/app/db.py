@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS comments_cache (
     fetched_at TEXT NOT NULL
 );
 
--- Spotify privacy export (parallel to YouTube tables; no cross-source merge in v1)
+-- Spotify privacy export
 CREATE TABLE IF NOT EXISTS spotify_tracks (
     spotify_track_id TEXT PRIMARY KEY,
     track_uri TEXT,
@@ -122,6 +122,33 @@ CREATE TABLE IF NOT EXISTS spotify_listens (
     source_file TEXT,
     UNIQUE(spotify_track_id, listened_at)
 );
+
+-- Cross-platform canonical recordings & reviewable links (Phase 2)
+CREATE TABLE IF NOT EXISTS recordings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    isrc TEXT,
+    mbid TEXT,
+    primary_artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    remix_artist TEXT,
+    duration_ms INTEGER,
+    canonical_key TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS recording_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
+    source TEXT NOT NULL,              -- 'youtube_track' | 'spotify'
+    source_item_id TEXT NOT NULL,      -- str(tracks.id) or spotify_track_id
+    confidence REAL NOT NULL,
+    match_method TEXT NOT NULL,        -- 'isrc' | 'mb_url' | 'normalized' | 'fuzzy' | 'manual'
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    rejected INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(source, source_item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_recording_links_recording_id
+    ON recording_links(recording_id);
 
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -161,8 +188,36 @@ def count_spotify_listens(conn: sqlite3.Connection) -> int:
 def available_modes(conn: sqlite3.Connection) -> list[str]:
     """Modes the API/UI can offer based on what is in the DB."""
     modes: list[str] = []
-    if count_youtube_listens(conn) > 0:
+    has_yt = count_youtube_listens(conn) > 0
+    has_sp = count_spotify_listens(conn) > 0
+    if has_yt:
         modes.extend(["live_sets", "combined"])
-    if count_spotify_listens(conn) > 0:
+    if has_sp:
         modes.append("spotify")
+    if has_yt and has_sp:
+        modes.append("all")
     return modes
+
+
+def available_years(conn: sqlite3.Connection) -> list[int]:
+    """Distinct 4-digit listening years across YouTube & Spotify, sorted descending."""
+    years: set[int] = set()
+    for table in ("listens", "spotify_listens"):
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT substr(listened_at, 1, 4) AS y
+                FROM {table}
+                WHERE substr(listened_at, 1, 4) GLOB '[0-9][0-9][0-9][0-9]'
+                """
+            ).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        for row in rows:
+            raw_y = row["y"]
+            if raw_y:
+                try:
+                    years.add(int(raw_y))
+                except ValueError:
+                    continue
+    return sorted(years, reverse=True)

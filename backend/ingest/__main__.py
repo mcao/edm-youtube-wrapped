@@ -20,6 +20,11 @@ if str(BACKEND_ROOT) not in sys.path:
 load_dotenv(REPO_ROOT / ".env")
 
 from app.db import db_path as resolve_default_db_path  # noqa: E402
+from ingest.match_tracks import (  # noqa: E402
+    list_provisional_matches,
+    match_youtube_spotify_tracks,
+    set_match_review,
+)
 from ingest.pipeline import (  # noqa: E402
     DEFAULT_INPUT,
     FIXTURE_HISTORY,
@@ -91,6 +96,32 @@ from ingest.spotify_pipeline import (  # noqa: E402
     ),
 )
 @click.option(
+    "--match-tracks",
+    is_flag=True,
+    default=False,
+    help="Run cross-platform EDM-safe track matching (YouTube tracks <-> Spotify tracks)",
+)
+@click.option(
+    "--review-matches",
+    is_flag=True,
+    default=False,
+    help="Print pending provisional YouTube <-> Spotify matches (0.70 <= score < 0.90) as JSON",
+)
+@click.option(
+    "--approve-match",
+    "approve_match_id",
+    type=int,
+    default=None,
+    help="Approve a provisional recording_links entry by ID so plays merge in mode=all",
+)
+@click.option(
+    "--reject-match",
+    "reject_match_id",
+    type=int,
+    default=None,
+    help="Reject a recording_links entry by ID so tracks stay separate",
+)
+@click.option(
     "-q",
     "--quiet",
     is_flag=True,
@@ -112,6 +143,10 @@ def main(
     offline: bool,
     reclassify: bool,
     reparse_sets: bool,
+    match_tracks: bool,
+    review_matches: bool,
+    approve_match_id: int | None,
+    reject_match_id: int | None,
     quiet: bool,
     year: int,
     db_path: Path | None,
@@ -124,20 +159,65 @@ def main(
     )
     logging.getLogger("ingest").setLevel(logging.WARNING if quiet else logging.INFO)
 
+    if approve_match_id is not None and reject_match_id is not None:
+        click.echo("Specify either --approve-match or --reject-match, not both.", err=True)
+        raise SystemExit(2)
+
+    if approve_match_id is not None:
+        try:
+            updated = set_match_review(db_path, approve_match_id, approve=True)
+        except LookupError as exc:
+            click.echo(str(exc), err=True)
+            raise SystemExit(2) from exc
+        click.echo(json.dumps(updated, indent=2))
+        return
+
+    if reject_match_id is not None:
+        try:
+            updated = set_match_review(db_path, reject_match_id, approve=False)
+        except LookupError as exc:
+            click.echo(str(exc), err=True)
+            raise SystemExit(2) from exc
+        click.echo(json.dumps(updated, indent=2))
+        return
+
+    if review_matches:
+        pending = list_provisional_matches(db_path)
+        click.echo(json.dumps(pending, indent=2))
+        return
+
     spotify_requested = spotify_path is not None
     run_spotify = fixture or spotify_requested
     default_history = resolve_watch_history_path(None)
     env_history_set = bool((os.getenv("WATCH_HISTORY_PATH") or "").strip())
-    # YouTube runs on --fixture, explicit --input, --reclassify/--reparse-sets,
-    # WATCH_HISTORY_PATH env, or when neither Spotify-only nor fixture was requested
-    # and the default file exists.
-    run_youtube = (
-        fixture
-        or input_path is not None
-        or reclassify
-        or reparse_sets
-        or (not spotify_requested and (env_history_set or default_history.exists()))
+    # Standalone --match-tracks should not trigger default YouTube ingest
+    standalone_match_only = (
+        match_tracks
+        and not fixture
+        and input_path is None
+        and not spotify_requested
+        and not reclassify
+        and not reparse_sets
     )
+
+    # YouTube runs on --fixture, explicit --input, --reclassify/--reparse-sets,
+    # WATCH_HISTORY_PATH env, or when neither Spotify-only nor standalone --match-tracks
+    # was requested and the default file exists.
+    run_youtube = (
+        not standalone_match_only
+        and (
+            fixture
+            or input_path is not None
+            or reclassify
+            or reparse_sets
+            or (not spotify_requested and (env_history_set or default_history.exists()))
+        )
+    )
+
+    if standalone_match_only:
+        match_stats = match_youtube_spotify_tracks(db_path=db_path)
+        click.echo(json.dumps(match_stats, indent=2))
+        return
 
     if not run_youtube and not run_spotify:
         click.echo(
@@ -147,6 +227,7 @@ def main(
             f"  • Or set WATCH_HISTORY_PATH=/path/to/watch-history.json\n"
             f"  • Or pass: --input /path/to/watch-history.json\n"
             f"  • Or pass: --spotify [path/to/spotify/export]\n"
+            f"  • Or run track matching: python -m ingest --match-tracks\n"
             f"  • Or demo with: python -m ingest --fixture\n",
             err=True,
         )
@@ -214,6 +295,9 @@ def main(
             click.echo(str(exc), err=True)
             raise SystemExit(2) from exc
         result["spotify"] = sp_stats
+
+    if match_tracks or (run_youtube and run_spotify):
+        result["matches"] = match_youtube_spotify_tracks(db_path=db_path)
 
     if list(result.keys()) == ["youtube"]:
         click.echo(json.dumps(result["youtube"], indent=2))

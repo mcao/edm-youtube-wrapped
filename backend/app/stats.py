@@ -61,6 +61,25 @@ def _pick_best_display_name(display_counts: dict[str, int]) -> str:
     return max(display_counts.items(), key=_score)[0]
 
 
+_SOURCE_ORDER: tuple[str, ...] = ("live_set", "yt_music", "spotify")
+
+
+def _ordered_sources(sources: set[str]) -> list[str]:
+    ordered = [s for s in _SOURCE_ORDER if s in sources]
+    extras = sorted(s for s in sources if s not in _SOURCE_ORDER)
+    return ordered + extras
+
+
+def _badge_for_sources(sources: set[str]) -> str:
+    if len(sources) >= 2:
+        return "both"
+    if "spotify" in sources:
+        return "spotify"
+    if "yt_music" in sources:
+        return "yt_music"
+    return "live_sets"
+
+
 _SUMMARY_LIVE_SQL = """
 SELECT
     COALESCE(SUM(l.estimated_seconds), 0) AS total_seconds,
@@ -83,6 +102,7 @@ WHERE v.classification IN ('live_set', 'yt_music')
 
 _TRACKS_LIVE_SQL = """
 SELECT
+    t.id,
     t.video_id,
     t.start_seconds,
     t.artist,
@@ -96,6 +116,7 @@ ORDER BY t.video_id, t.start_seconds, t.id
 
 _TRACKS_COMBINED_SQL = """
 SELECT
+    t.id,
     t.video_id,
     t.start_seconds,
     t.artist,
@@ -142,6 +163,7 @@ SELECT
 FROM videos v
 JOIN listens l ON l.video_id = v.video_id
 WHERE v.classification = 'live_set'
+{year_clause}
 GROUP BY v.video_id
 ORDER BY listen_count DESC, total_seconds DESC
 LIMIT 5
@@ -149,7 +171,12 @@ LIMIT 5
 
 
 def _read_wrapped_year(conn: sqlite3.Connection, *, mode: Mode) -> int:
-    keys = ("spotify_year", "wrapped_year") if mode == "spotify" else ("wrapped_year",)
+    if mode == "spotify":
+        keys: tuple[str, ...] = ("spotify_year", "wrapped_year")
+    elif mode == "all":
+        keys = ("wrapped_year", "spotify_year")
+    else:
+        keys = ("wrapped_year",)
     for key in keys:
         try:
             row = conn.execute(
@@ -337,28 +364,98 @@ def _genre_fallback_keys(
     return fallbacks
 
 
-def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
+def _load_active_recording_maps(
+    conn: sqlite3.Connection,
+) -> tuple[dict[int, int], dict[str, int], dict[int, tuple[str, str, str | None]]]:
+    """Load active cross-platform links (rejected=0 AND (reviewed=1 OR confidence>=0.90))."""
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                rl.recording_id,
+                rl.source,
+                rl.source_item_id,
+                r.primary_artist,
+                r.title,
+                r.remix_artist
+            FROM recording_links rl
+            JOIN recordings r ON r.id = rl.recording_id
+            WHERE rl.rejected = 0
+              AND (rl.reviewed = 1 OR rl.confidence >= 0.90)
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return {}, {}, {}
+
+    sources_by_rec: dict[int, set[str]] = defaultdict(set)
+    rec_meta: dict[int, tuple[str, str, str | None]] = {}
+    yt_candidates: list[tuple[int, int]] = []
+    sp_candidates: list[tuple[str, int]] = []
+
+    for row in rows:
+        rec_id = int(row["recording_id"])
+        src = row["source"]
+        item_id = str(row["source_item_id"])
+        sources_by_rec[rec_id].add(src)
+        rec_meta.setdefault(
+            rec_id,
+            (
+                clean_artist_credit_display(row["primary_artist"]) or "Unknown",
+                (row["title"] or "Unknown").strip(),
+                row["remix_artist"],
+            ),
+        )
+        if src == "youtube_track":
+            try:
+                yt_candidates.append((int(item_id), rec_id))
+            except ValueError:
+                continue
+        elif src == "spotify":
+            sp_candidates.append((item_id, rec_id))
+
+    merged_rec_ids = {
+        rec_id
+        for rec_id, srcs in sources_by_rec.items()
+        if "youtube_track" in srcs and "spotify" in srcs
+    }
+    yt_to_rec = {tid: rid for tid, rid in yt_candidates if rid in merged_rec_ids}
+    sp_to_rec = {sid: rid for sid, rid in sp_candidates if rid in merged_rec_ids}
+    active_meta = {rid: rec_meta[rid] for rid in merged_rec_ids}
+    return yt_to_rec, sp_to_rec, active_meta
+
+
+def _build_spotify_wrapped(
+    conn: sqlite3.Connection,
+    year: int | None = None,
+) -> WrappedResponse:
+    year_where = "WHERE substr(l.listened_at, 1, 4) = ?" if year is not None else ""
+    year_params: tuple[str, ...] = (str(year),) if year is not None else ()
+
     summary_row = conn.execute(
-        """
+        f"""
         SELECT
             COALESCE(SUM(l.duration_seconds), 0) AS total_seconds,
             COUNT(l.id) AS total_listens
         FROM spotify_listens l
-        """
+        {year_where}
+        """,
+        year_params,
     ).fetchone()
 
     total_seconds = int(summary_row["total_seconds"] or 0)
     total_listens = int(summary_row["total_listens"] or 0)
 
     spotify_listen_rows = conn.execute(
-        """
-        SELECT listened_at, duration_seconds
-        FROM spotify_listens
-        """
+        f"""
+        SELECT l.listened_at, l.duration_seconds
+        FROM spotify_listens l
+        {year_where}
+        """,
+        year_params,
     ).fetchall()
 
     song_rows = conn.execute(
-        """
+        f"""
         SELECT
             t.artist_name AS artist,
             t.track_name AS title,
@@ -367,8 +464,10 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
             SUM(l.duration_seconds) AS total_seconds
         FROM spotify_listens l
         JOIN spotify_tracks t ON t.spotify_track_id = l.spotify_track_id
+        {year_where}
         GROUP BY t.artist_name, t.track_name, t.remix_artist
-        """
+        """,
+        year_params,
     ).fetchall()
 
     song_agg: dict[tuple[str, str, str | None], dict] = {}
@@ -421,7 +520,7 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
         )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
-    wrapped_year = _read_wrapped_year(conn, mode="spotify")
+    wrapped_year = year if year is not None else _read_wrapped_year(conn, mode="spotify")
 
     summary = SummaryStats(
         mode="spotify",
@@ -457,6 +556,7 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
                 badge="spotify",
+                sources=["spotify"],
             )
             for data in song_agg.values()
             if not (
@@ -490,15 +590,30 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
     )
 
 
-def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
+def build_wrapped(
+    conn: sqlite3.Connection,
+    mode: Mode,
+    year: int | None = None,
+) -> WrappedResponse:
     if mode == "spotify":
-        return _build_spotify_wrapped(conn)
+        return _build_spotify_wrapped(conn, year=year)
 
-    summary_sql = _SUMMARY_LIVE_SQL if mode == "live_sets" else _SUMMARY_COMBINED_SQL
+    is_all_mode = mode == "all"
+    year_and = " AND substr(l.listened_at, 1, 4) = ? " if year is not None else ""
+    year_where = " WHERE substr(l.listened_at, 1, 4) = ? " if year is not None else ""
+    year_params: tuple[str, ...] = (str(year),) if year is not None else ()
+
+    summary_sql = (
+        (_SUMMARY_LIVE_SQL if mode == "live_sets" else _SUMMARY_COMBINED_SQL)
+        + year_and
+    )
     tracks_sql = _TRACKS_LIVE_SQL if mode == "live_sets" else _TRACKS_COMBINED_SQL
-    listens_sql = _LISTENS_LIVE_SQL if mode == "live_sets" else _LISTENS_COMBINED_SQL
+    listens_sql = (
+        (_LISTENS_LIVE_SQL if mode == "live_sets" else _LISTENS_COMBINED_SQL)
+        + year_and
+    )
 
-    summary_row = conn.execute(summary_sql).fetchone()
+    summary_row = conn.execute(summary_sql, year_params).fetchone()
 
     total_seconds = int(summary_row["total_seconds"] or 0)
     total_listens = int(summary_row["total_listens"] or 0)
@@ -510,9 +625,15 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
     for row in conn.execute(tracks_sql):
         tracks_by_video[row["video_id"]].append(row)
 
-    listen_rows = conn.execute(listens_sql).fetchall()
+    listen_rows = conn.execute(listens_sql, year_params).fetchall()
 
-    song_agg: dict[tuple[str, str, str | None], dict] = {}
+    yt_to_rec: dict[int, int] = {}
+    sp_to_rec: dict[str, int] = {}
+    rec_meta: dict[int, tuple[str, str, str | None]] = {}
+    if is_all_mode:
+        yt_to_rec, sp_to_rec, rec_meta = _load_active_recording_maps(conn)
+
+    song_agg: dict[tuple, dict] = {}
     artist_agg: dict[str, dict] = {}
     genre_play_records: list[tuple[list[str], list[str], int]] = []
 
@@ -523,16 +644,29 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         classification: str,
         plays: int,
         seconds: int,
+        *,
+        recording_id: int | None = None,
     ) -> None:
         artist = clean_artist_credit_display(artist_raw) or "Unknown"
         title = (title_raw or "Unknown").strip()
-        key = (artist.lower(), title.lower(), (remix or "").lower() or None)
+        if recording_id is not None and recording_id in rec_meta:
+            rec_artist, rec_title, rec_remix = rec_meta[recording_id]
+            key: tuple = ("recording", recording_id)
+            disp_artist, disp_title, disp_remix = rec_artist, rec_title, rec_remix
+        elif is_all_mode:
+            platform_ns = "spotify" if classification == "spotify" else "youtube"
+            key = (platform_ns, artist.lower(), title.lower(), (remix or "").lower() or None)
+            disp_artist, disp_title, disp_remix = artist, title, remix
+        else:
+            key = (artist.lower(), title.lower(), (remix or "").lower() or None)
+            disp_artist, disp_title, disp_remix = artist, title, remix
+
         bucket = song_agg.setdefault(
             key,
             {
-                "artist": artist,
-                "title": title,
-                "remix_artist": remix,
+                "artist": disp_artist,
+                "title": disp_title,
+                "remix_artist": disp_remix,
                 "play_count": 0,
                 "total_seconds": 0,
                 "sources": set(),
@@ -574,6 +708,8 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         for track, played_seconds in _estimate_listen_track_durations(
             video_tracks, int(listen["estimated_seconds"] or 0)
         ):
+            track_id = int(track["id"]) if track["id"] is not None else None
+            rec_id = yt_to_rec.get(track_id) if (is_all_mode and track_id is not None) else None
             _record_play(
                 track["artist"],
                 track["title"],
@@ -581,12 +717,13 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 listen["classification"],
                 1,
                 played_seconds,
+                recording_id=rec_id,
             )
 
     # For yt_music without parsed tracks, fall back to video title/channel
-    if mode == "combined":
+    if mode in ("combined", "all"):
         yt_fallback = conn.execute(
-            """
+            f"""
             SELECT
                 COALESCE(NULLIF(v.channel_title, ''), 'Unknown') AS artist,
                 v.title,
@@ -598,9 +735,11 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             JOIN listens l ON l.video_id = v.video_id
             WHERE v.classification = 'yt_music'
               AND l.estimated_seconds > 0
+              {year_and}
               AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.video_id = v.video_id)
             GROUP BY v.video_id
-            """
+            """,
+            year_params,
         ).fetchall()
         for row in yt_fallback:
             cleaned_artist = (
@@ -616,8 +755,66 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 int(row["total_seconds"] or 0),
             )
 
+    # Combine Spotify listens & tracks when mode == "all"
+    timeline_rows: list[sqlite3.Row] = list(listen_rows)
+    if is_all_mode:
+        try:
+            sp_summary = conn.execute(
+                f"""
+                SELECT
+                    COALESCE(SUM(l.duration_seconds), 0) AS total_seconds,
+                    COUNT(l.id) AS total_listens
+                FROM spotify_listens l
+                {year_where}
+                """,
+                year_params,
+            ).fetchone()
+            total_seconds += int(sp_summary["total_seconds"] or 0)
+            total_listens += int(sp_summary["total_listens"] or 0)
+
+            sp_listen_rows = conn.execute(
+                f"""
+                SELECT l.listened_at, l.duration_seconds
+                FROM spotify_listens l
+                {year_where}
+                """,
+                year_params,
+            ).fetchall()
+            timeline_rows.extend(sp_listen_rows)
+
+            sp_song_rows = conn.execute(
+                f"""
+                SELECT
+                    t.spotify_track_id,
+                    t.artist_name AS artist,
+                    t.track_name AS title,
+                    t.remix_artist,
+                    COUNT(l.id) AS play_count,
+                    SUM(l.duration_seconds) AS total_seconds
+                FROM spotify_listens l
+                JOIN spotify_tracks t ON t.spotify_track_id = l.spotify_track_id
+                {year_where}
+                GROUP BY t.spotify_track_id
+                """,
+                year_params,
+            ).fetchall()
+        except sqlite3.OperationalError:
+            sp_song_rows = []
+
+        for row in sp_song_rows:
+            rec_id = sp_to_rec.get(row["spotify_track_id"])
+            _record_play(
+                row["artist"],
+                row["title"],
+                row["remix_artist"],
+                "spotify",
+                int(row["play_count"] or 0),
+                int(row["total_seconds"] or 0),
+                recording_id=rec_id,
+            )
+
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
-    wrapped_year = _read_wrapped_year(conn, mode=mode)
+    wrapped_year = year if year is not None else _read_wrapped_year(conn, mode=mode)
 
     summary = SummaryStats(
         mode=mode,
@@ -630,7 +827,10 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         unique_songs=len(song_agg),
     )
 
-    set_rows = conn.execute(_TOP_SETS_SQL).fetchall()
+    set_rows = conn.execute(
+        _TOP_SETS_SQL.format(year_clause=year_and),
+        year_params,
+    ).fetchall()
 
     def _cleaned_set_djs(raw: str | None) -> list[str]:
         cleaned_list: list[str] = []
@@ -663,7 +863,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
     dj_agg: dict[str, dict] = {}
     festival_agg: dict[str, dict] = {}
     for r in conn.execute(
-        """
+        f"""
         SELECT
             v.video_id,
             v.title,
@@ -674,9 +874,11 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         FROM videos v
         JOIN listens l ON l.video_id = v.video_id
         WHERE v.classification = 'live_set'
+        {year_and}
         GROUP BY v.video_id
         ORDER BY v.video_id
-        """
+        """,
+        year_params,
     ):
         seen_in_set: set[str] = set()
         set_djs: list[tuple[str, str]] = []
@@ -777,22 +979,13 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 name=_pick_best_display_name(data["display_counts"]),
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
-                sources=sorted(data["sources"]),
+                sources=_ordered_sources(data["sources"]),
             )
             for data in artist_agg.values()
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
     )[:10]
-
-    def badge_for(sources: set[str]) -> str:
-        has_live = "live_set" in sources
-        has_yt = "yt_music" in sources
-        if has_live and has_yt:
-            return "both"
-        if has_yt:
-            return "yt_music"
-        return "live_sets"
 
     top_songs = sorted(
         [
@@ -802,7 +995,8 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 remix_artist=data["remix_artist"],
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
-                badge=badge_for(data["sources"]),  # type: ignore[arg-type]
+                badge=_badge_for_sources(data["sources"]),  # type: ignore[arg-type]
+                sources=_ordered_sources(data["sources"]),
             )
             for data in song_agg.values()
             if not (
@@ -820,7 +1014,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
     artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
     top_genres = _genre_slices(conn, artist_names, genre_play_records)
     monthly_listening, listening_rhythm = build_listening_timeline(
-        listen_rows, wrapped_year
+        timeline_rows, wrapped_year
     )
 
     return WrappedResponse(
