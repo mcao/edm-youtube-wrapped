@@ -27,6 +27,66 @@ export function formatPlays(n: number): string {
   return n === 1 ? '1 play' : `${n} plays`
 }
 
+export function formatListens(n: number): string {
+  return n === 1 ? '1 listen' : `${n} listens`
+}
+
+export function formatCompactHours(hours: number): string {
+  if (!Number.isFinite(hours) || hours <= 0) return '0h'
+  const rounded = Math.round(hours * 10) / 10
+  return `${rounded}h`
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const
+
+const SHORT_MONTH_TO_FULL: Record<string, string> = {
+  jan: 'January',
+  feb: 'February',
+  mar: 'March',
+  apr: 'April',
+  may: 'May',
+  jun: 'June',
+  jul: 'July',
+  aug: 'August',
+  sep: 'September',
+  oct: 'October',
+  nov: 'November',
+  dec: 'December',
+}
+
+export function formatMonthName(value: string): string {
+  const trimmed = value.trim()
+  const isoMatch = /^\d{4}-(\d{2})$/.exec(trimmed)
+  if (isoMatch) {
+    const idx = Number(isoMatch[1]) - 1
+    if (idx >= 0 && idx < MONTH_NAMES.length) {
+      return MONTH_NAMES[idx]
+    }
+  }
+  const mapped = SHORT_MONTH_TO_FULL[trimmed.toLowerCase()]
+  return mapped ?? trimmed
+}
+
+export function formatUtcHour(hour: number): string {
+  const normalized = ((Math.trunc(hour) % 24) + 24) % 24
+  const period = normalized >= 12 ? 'PM' : 'AM'
+  const hour12 = normalized % 12 === 0 ? 12 : normalized % 12
+  return `${hour12} ${period} UTC`
+}
+
 const REMIX_SUFFIX_RE = /\b(remix|edit|bootleg)\s*$/i
 
 export function formatRemixLabel(remixArtist: string): string {

@@ -4,12 +4,14 @@ import {
   badgeLabel,
   formatDuration,
   formatHours,
+  formatListens,
   formatPlays,
   formatRemixLabel,
   resolveWrappedYear,
 } from '../lib/format'
 import type { Mode, SongBadge, WrappedResponse } from '../lib/types'
 import { GenreChart } from './GenreChart'
+import { ListeningTimeline } from './ListeningTimeline'
 import { Chip, RankList } from './RankList'
 import { StorySection } from './StorySection'
 
@@ -34,6 +36,16 @@ function artistSubtitle(mode: Mode): string {
   if (mode === 'spotify') return 'From your Spotify privacy streaming history.'
   if (mode === 'combined') return 'From set tracklists and song-like YouTube plays.'
   return 'Pulled from the tracklists inside your live sets.'
+}
+
+function rhythmSubtitle(mode: Mode, year: number): string {
+  if (mode === 'spotify') {
+    return `How your ${year} Spotify streams rose and peaked month by month.`
+  }
+  if (mode === 'live_sets') {
+    return `How your ${year} live-set sessions unfolded across the calendar.`
+  }
+  return `How your ${year} live sets and tracks unfolded month by month.`
 }
 
 function SetThumbnail({ url }: { url: string | null }) {
@@ -133,6 +145,20 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
         </div>
       </StorySection>
 
+      {data.monthly_listening !== undefined && (
+        <StorySection
+          eyebrow="Cadence"
+          title="Monthly listening rhythm"
+          subtitle={rhythmSubtitle(mode, year)}
+        >
+          <ListeningTimeline
+            data={data.monthly_listening}
+            rhythm={data.listening_rhythm}
+            year={year}
+          />
+        </StorySection>
+      )}
+
       {!isSpotify && (
         <>
           <StorySection
@@ -222,6 +248,50 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
               />
             )}
           </StorySection>
+
+          {data.top_festivals !== undefined && (
+            <StorySection
+              eyebrow="Circuit"
+              title="Top festivals & venues"
+              subtitle="The festival stages, clubs, and rooms you kept returning to."
+            >
+              {data.top_festivals.length === 0 ? (
+                <EmptyListMessage message="No festivals or venues detected from your live sets yet." />
+              ) : (
+                <RankList
+                  items={data.top_festivals.map((fest, i) => ({
+                    key: fest.name,
+                    rank: i + 1,
+                    primary: fest.name,
+                    secondary: (
+                      <>
+                        <Chip tone="ember">
+                          {fest.set_count} set{fest.set_count === 1 ? '' : 's'}
+                        </Chip>
+                        {fest.djs.map((dj, idx) => (
+                          <Chip key={`${fest.name}-${dj}-${idx}`} tone="acid">
+                            {dj}
+                          </Chip>
+                        ))}
+                      </>
+                    ),
+                    meta: (
+                      <div className="space-y-0.5">
+                        <div className="font-medium text-paper">
+                          {formatListens(fest.listen_count)}
+                        </div>
+                        {fest.total_seconds > 0 && (
+                          <div className="text-xs text-fog">
+                            {formatDuration(fest.total_seconds)}
+                          </div>
+                        )}
+                      </div>
+                    ),
+                  }))}
+                />
+              )}
+            </StorySection>
+          )}
         </>
       )}
 

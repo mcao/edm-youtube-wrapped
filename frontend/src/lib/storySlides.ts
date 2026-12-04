@@ -1,8 +1,13 @@
 import {
   badgeLabel,
+  formatCompactHours,
+  formatDuration,
   formatHours,
+  formatListens,
+  formatMonthName,
   formatPlays,
   formatRemixLabel,
+  formatUtcHour,
   modeLabel,
   resolveWrappedYear,
 } from './format'
@@ -11,8 +16,10 @@ import type { Mode, WrappedResponse } from './types'
 export type StorySlideKind =
   | 'cover'
   | 'hours'
+  | 'rhythm'
   | 'top_set'
   | 'top_dj'
+  | 'top_festival'
   | 'top_artist'
   | 'top_song'
   | 'genres'
@@ -34,6 +41,8 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
   const { summary } = data
   const year = resolveWrappedYear(summary.year)
   const isSpotify = mode === 'spotify'
+  const rhythm = data.listening_rhythm ?? null
+  const topFestival = !isSpotify ? data.top_festivals?.[0] : undefined
   const slides: StorySlide[] = [
     {
       id: 'cover',
@@ -67,6 +76,49 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     },
   ]
 
+  const hasRhythmData = Boolean(
+    rhythm &&
+      (rhythm.peak_month ||
+        rhythm.peak_period ||
+        rhythm.peak_weekday ||
+        rhythm.peak_hour !== null ||
+        rhythm.active_days > 0),
+  )
+
+  if (rhythm && hasRhythmData) {
+    const rhythmLines: string[] = []
+    if (rhythm.peak_month) {
+      rhythmLines.push(`Peak month · ${formatCompactHours(rhythm.peak_month_hours)}`)
+    }
+    if (rhythm.peak_period && rhythm.peak_hour !== null) {
+      rhythmLines.push(`${rhythm.peak_period} · ${formatUtcHour(rhythm.peak_hour)}`)
+    } else if (rhythm.peak_period) {
+      rhythmLines.push(rhythm.peak_period)
+    } else if (rhythm.peak_hour !== null) {
+      rhythmLines.push(`Peak hour · ${formatUtcHour(rhythm.peak_hour)}`)
+    }
+
+    const rhythmStats: { label: string; value: string }[] = []
+    if (rhythm.active_days > 0) {
+      rhythmStats.push({ label: 'active days', value: String(rhythm.active_days) })
+    }
+    if (rhythm.peak_weekday) {
+      rhythmStats.push({ label: 'peak day', value: rhythm.peak_weekday })
+    }
+
+    slides.push({
+      id: 'rhythm',
+      kind: 'rhythm',
+      eyebrow: 'Cadence',
+      title: 'Listening rhythm',
+      accent: rhythm.peak_month
+        ? formatMonthName(rhythm.peak_month)
+        : (rhythm.peak_period ?? undefined),
+      lines: rhythmLines.length > 0 ? rhythmLines : undefined,
+      stats: rhythmStats.length > 0 ? rhythmStats : undefined,
+    })
+  }
+
   const topSet = data.top_sets[0]
   if (topSet) {
     slides.push({
@@ -95,6 +147,27 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
         `${topDj.set_count} set${topDj.set_count === 1 ? '' : 's'}`,
         formatPlays(topDj.listen_count),
       ],
+    })
+  }
+
+  if (topFestival) {
+    const festivalLines: string[] = [
+      `${topFestival.set_count} set${topFestival.set_count === 1 ? '' : 's'}`,
+      topFestival.total_seconds > 0
+        ? `${formatListens(topFestival.listen_count)} · ${formatDuration(topFestival.total_seconds)}`
+        : formatListens(topFestival.listen_count),
+    ]
+    if (topFestival.djs.length > 0) {
+      festivalLines.push(topFestival.djs.slice(0, 3).join(' · '))
+    }
+
+    slides.push({
+      id: 'top-festival',
+      kind: 'top_festival',
+      eyebrow: 'Circuit',
+      title: 'Top festival',
+      accent: topFestival.name,
+      lines: festivalLines,
     })
   }
 
@@ -153,8 +226,12 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     ],
     lines: [
       topDj ? `#1 DJ · ${topDj.name}` : undefined,
+      topFestival ? `#1 festival · ${topFestival.name}` : undefined,
       topArtist ? `#1 artist · ${topArtist.name}` : undefined,
       topSong ? `#1 song · ${topSong.title}` : undefined,
+      rhythm?.peak_month
+        ? `Peak month · ${formatMonthName(rhythm.peak_month)} (${formatCompactHours(rhythm.peak_month_hours)})`
+        : undefined,
     ].filter((line): line is string => Boolean(line)),
     footnote: modeLabel(mode),
   })
