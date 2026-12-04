@@ -5,7 +5,7 @@ Synthetic Google Takeout + enrichment used for local demos and tests **without**
 | File | Purpose |
 |------|---------|
 | `watch-history.json` | Fake Takeout watch history (year 2026) |
-| `enrichment.json` | Pre-baked YouTube metadata, live-set parses, Last.fm-style genres |
+| `enrichment.json` | Pre-baked YouTube metadata, live-set parses, genre tags (offline fallback) |
 
 ## Usage
 
@@ -19,7 +19,7 @@ python -m ingest --fixture
 
 1. Export Google Takeout → YouTube → `watch-history.json`
 2. Copy to `data/watch-history.json` (repo root relative)
-3. Set `YOUTUBE_API_KEY`, `GEMINI_API_KEY`, and `LASTFM_API_KEY` in `.env`
+3. Set `YOUTUBE_API_KEY` and `GEMINI_API_KEY` in `.env` (MusicBrainz genres need no key)
 4. Run:
 
 ```bash

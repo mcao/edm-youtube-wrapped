@@ -48,11 +48,11 @@ Copy `.env.example` → `.env` (never commit real keys):
 | Variable | Used for |
 |----------|----------|
 | `YOUTUBE_API_KEY` | YouTube Data API v3 — snippet, contentDetails, top comments |
-| `GEMINI_API_KEY` | Gemini structured outputs for live-set DJs / event / tracklist |
-| `LASTFM_API_KEY` | Last.fm genre tags (normalized to clean EDM subgenres) |
+| `GEMINI_API_KEY` | Gemini structured outputs for live-set DJs / event / tracklist **and** genre allowlist fallback |
 
 Optional:
 
+- `MUSICBRAINZ_USER_AGENT` — override the MusicBrainz User-Agent (default identifies this app; **no API key** — MusicBrainz requires a meaningful UA and ~1 req/s)
 - `WRAPPED_DB_PATH` — override SQLite path (default: repo-root `wrapped.db`)
 - `WATCH_HISTORY_PATH` — documented default Takeout path: `data/watch-history.json`
 
@@ -79,14 +79,16 @@ python -m ingest --input ../data/watch-history.json --offline
    - `live_set` — duration **&gt; 25m** AND title/description matches live set / festival / mix keywords
    - `yt_music` — header `YouTube Music` **or** `music.youtube.com` URL, AND duration **&lt; 12m**
 4. Live sets — timestamps from description (or highest-timestamp top comment) → Gemini structured parse (`performing_djs`, `event_name`, `tracks`)
-5. Last.fm — genre tags, normalized into clean EDM / music subgenres
+5. Genres — **MusicBrainz** artist `genres`+`tags` (normalized via `GENRE_ALIASES`); if empty/weak (&lt;2 tags), **Gemini** allowlist classify; else fixture offline
 6. Persist everything in `wrapped.db`; re-runs **skip** already-fetched YouTube / Gemini / genre work
+
+Genre tags/genres from MusicBrainz are CC BY-NC-SA — fine for personal non-commercial Wrapped; attribute MusicBrainz.
 
 ### Dropping in real Takeout later
 
 1. Google Takeout → YouTube → download `watch-history.json`
 2. Place it at **`data/watch-history.json`** (or pass `--input`)
-3. Fill `.env` with the three API keys
+3. Fill `.env` with `YOUTUBE_API_KEY` and `GEMINI_API_KEY` (MusicBrainz needs no key)
 4. `cd backend && python -m ingest --input ../data/watch-history.json`
 
 See also `data/fixtures/README.md`.

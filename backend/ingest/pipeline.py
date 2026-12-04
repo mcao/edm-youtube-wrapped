@@ -11,7 +11,7 @@ from typing import Any
 from app.db import get_connection, init_db
 from ingest.classify import classify_video
 from ingest.gemini import parse_live_set
-from ingest.lastfm import fetch_artist_tags, normalize_tags
+from ingest.genres import fetch_artist_tags, normalize_tags
 from ingest.parse_history import load_watch_history
 from ingest.youtube import fetch_top_comments, fetch_videos, pick_timestamp_source
 
@@ -62,7 +62,6 @@ def run_ingest(
 
     youtube_key = os.getenv("YOUTUBE_API_KEY") or ""
     gemini_key = os.getenv("GEMINI_API_KEY") or ""
-    lastfm_key = os.getenv("LASTFM_API_KEY") or ""
     offline = offline or use_fixture or not youtube_key
 
     enrichment = load_enrichment_fixture() if (offline or use_fixture) else {"videos": {}, "comments": {}, "genres": {}}
@@ -345,7 +344,7 @@ def run_ingest(
                 (row["video_id"], artist, title),
             )
 
-        # Last.fm genres
+        # Genres: MusicBrainz → Gemini allowlist → fixture (skip if SQLite already has artist)
         artists = {
             r["artist"]
             for r in conn.execute("SELECT DISTINCT artist FROM tracks")
@@ -359,15 +358,26 @@ def run_ingest(
                 continue
 
             tags: list[tuple[str, float]] = []
-            if offline or not lastfm_key:
+            if offline:
                 raw = fixture_genres.get(artist) or fixture_genres.get(artist.lower()) or []
                 tags = normalize_tags([(t["tag"], float(t.get("weight", 1))) for t in raw])
             else:
-                tags = fetch_artist_tags(artist, lastfm_key)
+                tags = fetch_artist_tags(
+                    artist,
+                    gemini_api_key=gemini_key or None,
+                    use_gemini=bool(gemini_key),
+                )
 
-            if not tags and artist in (fixture_genres or {}):
-                raw = fixture_genres[artist]
-                tags = normalize_tags([(t["tag"], float(t.get("weight", 1))) for t in raw])
+            if not tags:
+                raw = (
+                    fixture_genres.get(artist)
+                    or fixture_genres.get(artist.lower())
+                    or []
+                )
+                if raw:
+                    tags = normalize_tags(
+                        [(t["tag"], float(t.get("weight", 1))) for t in raw]
+                    )
 
             for tag, weight in tags[:8]:
                 conn.execute(
