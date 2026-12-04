@@ -233,3 +233,157 @@ def test_category_id_music_classifies_as_yt_music() -> None:
         )
         == "yt_music"
     )
+
+
+@pytest.mark.parametrize(
+    "title,description",
+    [
+        ("The Chainsmokers - Live at Lost Lands 2026", ""),
+        (
+            "GRYFFIN - TEN YEARS OF MUSIC LIVE @ COW PALACE",
+            "[OFFICIAL TRACKLIST]\n00:00 Intro",
+        ),
+        ("JOHN SUMMIT LIVE @ LOLLAPALOOZA CHICAGO 2026", ""),
+        ("MARTIN GARRIX LIVE @ RED ROCKS 2025", ""),
+        ("MARTIN GARRIX LIVE @ AMF 2024", ""),
+        ("MARTIN GARRIX LIVE ON DUTCH WATERS 🇳🇱", ""),
+        ("TELYKAST - LIVE AT ACADEMY LA (2026)", ""),
+        ("Armin van Buuren F2F Maddix live at A State of Trance 2025", ""),
+        ("Armin van Buuren ASOT 1200 Celebration", ""),
+        ("Porter Robinson - Secret Sky Set (2020)", ""),
+        ("Axwell Λ Ingrosso | Live at Heineken Music Hall (ADE) 2016", ""),
+        ("BUNT. at COACHELLA 2026", ""),
+        ("ALLDAT (ALLEYCVT + CRANKDAT) DEBUT @ LOST LANDS 2026", ""),
+        ("Subtronics Liveset 2026", ""),
+        ("Tiësto DJset Warehouse", ""),
+        ("Untitled Warehouse Upload", "Full tracklist on 1001tracklists.com"),
+        ("Untitled Special", "[OFFICIAL TRACKLIST] 00:00 Opener"),
+    ],
+)
+def test_real_world_positive_live_sets(title: str, description: str) -> None:
+    assert is_live_set(duration_seconds=3600, title=title, description=description) is True
+    assert (
+        classify_video(
+            duration_seconds=3600,
+            title=title,
+            description=description,
+            header="YouTube",
+            title_url="https://www.youtube.com/watch?v=abcdefghijk",
+            category_id="10",
+        )
+        == "live_set"
+    )
+
+
+@pytest.mark.parametrize(
+    "title,description",
+    [
+        ("$250,000 Hunger Games In Real Life", "A crazy mix of challenges recorded live!"),
+        (
+            "Strike Force Five Is And Always Will Be: Kimmel, Fallon, Meyers, Oliver and Colbert",
+            "Recorded live from New York for the comedy festival.",
+        ),
+        (
+            "Stardew Valley OST - Complete Soundtrack",
+            "00:00 Spring\n15:00 Flower Dance Festival\n30:00 Spirit's Eve Festival",
+        ),
+        (
+            "Warning: These Travel Hacking Strategies Are Not For Everyone | Michael Cao",
+            "Recorded live at Frequent Traveler University Festival.",
+        ),
+        (
+            "Reacting to YOUR music + Mixing Contest - FINAL WEEK",
+            "Submit your best mix for the weekly mixing contest!",
+        ),
+        (
+            "ADHD Focus Music | Organic House | ADHD High Focus Support Isochronic",
+            "This focus mix uses isochronic tones to help you concentrate.",
+        ),
+        (
+            "He DECLINED an AMD $5000 Ultimate Tech Upgrade",
+            "A wild mix of PC parts and cables.",
+        ),
+        (
+            "Brilliant OLED Screen Test Demo 16K Dolby Vision HDR Video for 8K Video & 4K Video Ultra HD TVs",
+            "4K Ultra HD HDR calibration demo.",
+        ),
+        (
+            '"Our Economy Is Breaking!" Andrew Yang Reveals The Biggest Threat To Money, Wealth, & Savings',
+            "Live from the studio with a mix of policy topics.",
+        ),
+        (
+            "Ultra Masculine White Girl Playlist for Roadtrips with the Boys",
+            "Ultimate roadtrip singalong mix.",
+        ),
+        (
+            "What Happens When a Drag Queen Meets a Conservative Commentator?",
+            "A mix of perspectives in an open conversation.",
+        ),
+        (
+            "music for people who outwork everyone else",
+            "Ambient work mix for late-night studying.",
+        ),
+        (
+            "One Love Manchester (June 4th, 2017)",
+            "Benefit concert mix recorded live from Manchester.",
+        ),
+    ],
+)
+def test_real_world_false_positive_live_sets_rejected(
+    title: str, description: str
+) -> None:
+    assert (
+        is_live_set(duration_seconds=3600, title=title, description=description) is False
+    )
+    assert (
+        classify_video(
+            duration_seconds=3600,
+            title=title,
+            description=description,
+            header="YouTube",
+            title_url="https://www.youtube.com/watch?v=abcdefghijk",
+        )
+        == "other"
+    )
+
+
+@pytest.mark.parametrize(
+    "category_id,expected",
+    [
+        ("10", True),  # Music
+        ("24", True),  # Entertainment
+        ("22", True),  # People & Blogs
+        (None, True),  # Unknown / not yet backfilled
+        ("2", False),  # Autos
+        ("15", False),  # Pets
+        ("17", False),  # Sports
+        ("19", False),  # Travel
+        ("20", False),  # Gaming
+        ("23", False),  # Comedy
+        ("25", False),  # News
+        ("26", False),  # Howto
+        ("27", False),  # Education
+        ("28", False),  # Science & Tech
+    ],
+)
+def test_non_music_category_rejects_description_only_live_set(
+    category_id: str | None, expected: bool
+) -> None:
+    assert (
+        is_live_set(
+            duration_seconds=4000,
+            title="Weekly Tech Podcast Episode 42",
+            description="We talk about Tomorrowland and EDC mainstage production.",
+            category_id=category_id,
+        )
+        is expected
+    )
+
+
+def test_live_keywords_alias_still_exported() -> None:
+    from ingest.classify import LIVE_DESC_KEYWORDS, LIVE_KEYWORDS, LIVE_TITLE_KEYWORDS
+
+    assert LIVE_KEYWORDS is LIVE_TITLE_KEYWORDS
+    assert LIVE_DESC_KEYWORDS.search("1001tracklists")
+    assert LIVE_DESC_KEYWORDS.search("a great mix of songs") is None
+

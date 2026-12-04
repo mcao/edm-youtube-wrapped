@@ -98,6 +98,70 @@ def _build_live_set_user_content(
     return f"<untrusted_video_metadata>\n{payload}\n</untrusted_video_metadata>"
 
 
+_DJ_LEADING_NOISE_RE = re.compile(
+    r"^(?:\[?\s*(?:4k(?:60)?|8k|hd)(?:\s*hdr)?\s*\]?\s+)+",
+    re.IGNORECASE,
+)
+_DJ_PIPE_OR_AT_SUFFIX_RE = re.compile(r"\s+[|@]\s*.*$")
+_DJ_LIVE_LOCATION_SUFFIX_RE = re.compile(
+    r"\s+\blive\s+(?:at|on|from|in|tomorrowland|ultra|edc|lost\s*lands|"
+    r"lollapalooza|coachella|red\s*rocks)\b.*$",
+    re.IGNORECASE,
+)
+_DJ_AT_VENUE_SUFFIX_RE = re.compile(
+    r"\s+\bat\s+(?:edc|ultra|tomorrowland|lost\s*lands|lollapalooza|"
+    r"coachella|red\s*rocks|a\s*state\s*of\s*trance|the\s+concourse\s+project)\b.*$",
+    re.IGNORECASE,
+)
+_DJ_TRAILING_BRACKET_NOISE_RE = re.compile(
+    r"\s*[\(\[][^)\]]*(?:"
+    r"\bfull[\s-]*set\b|\blive[\s-]*set\b|\bdj[\s-]*set\b|\bpartial[\s-]*set\b|"
+    r"\bofficial(?:\s+full\s+set|\s+video)?\b|\b4k(?:60)?\b|\b8k\b|\bhd\b|"
+    r"\blivestream\b|\bvideo\b|\bsetlist\b|\blive\b|\bweekend\s*\d\b|\bwe?\d\b"
+    r")[^)\]]*[\)\]]\s*$",
+    re.IGNORECASE,
+)
+_DJ_TRAILING_DASH_NOISE_RE = re.compile(
+    r"\s+[-–—]\s+.*(?:\blive\b|\bfull[\s-]*set\b|\bdj[\s-]*set\b|\blive[\s-]*set\b|"
+    r"\btour\b|\bofficial\b|\b4k(?:60)?\b|\b8k\b|\bhd\b|\bvideo\b).*$",
+    re.IGNORECASE,
+)
+_DJ_TRAILING_WORD_NOISE_RE = re.compile(
+    r"\s+(?:official\s+)?(?:full[\s-]*set|live[\s-]*set|dj[\s-]*set|"
+    r"official\s+video|live|we[12]|w[12]|4k(?:60)?|8k|hd)\s*$",
+    re.IGNORECASE,
+)
+_DJ_SPLIT_AT_RE = re.compile(r"\s+(?:b2b|f2f|&|,)\s+", re.IGNORECASE)
+_DJ_SPLIT_B2B_RE = re.compile(r"\s+(?:b2b|f2f)\s+", re.IGNORECASE)
+
+
+def clean_dj_name(raw: str) -> str:
+    """Strip trailing set/recording/venue noise from a DJ name."""
+    if not isinstance(raw, str):
+        return ""
+    name = re.sub(r"\s+", " ", raw).strip()
+    if not name:
+        return ""
+
+    name = _DJ_LEADING_NOISE_RE.sub("", name).strip()
+    name = _DJ_PIPE_OR_AT_SUFFIX_RE.sub("", name).strip()
+    name = _DJ_LIVE_LOCATION_SUFFIX_RE.sub("", name).strip()
+    name = _DJ_AT_VENUE_SUFFIX_RE.sub("", name).strip()
+
+    for _ in range(6):
+        prev = name
+        name = _DJ_TRAILING_BRACKET_NOISE_RE.sub("", name)
+        name = _DJ_TRAILING_DASH_NOISE_RE.sub("", name)
+        name = _DJ_TRAILING_WORD_NOISE_RE.sub("", name)
+        name = name.strip(" \t\r\n-–—|@:,")
+        if "(" not in name and name.endswith(")"):
+            name = name[:-1].strip(" \t\r\n-–—|@:,")
+        if name == prev:
+            break
+
+    return name
+
+
 def _clean_text(value: Any, max_len: int) -> str:
     if not isinstance(value, str):
         return ""
@@ -138,7 +202,7 @@ def _sanitize_live_set_output(data: Any, *, fallback_title: str) -> dict[str, An
     seen_djs: set[str] = set()
     if isinstance(raw_djs, list):
         for dj in raw_djs:
-            cleaned = _clean_text(dj, MAX_FIELD_LEN)
+            cleaned = clean_dj_name(_clean_text(dj, MAX_FIELD_LEN))[:MAX_FIELD_LEN]
             if not cleaned:
                 continue
             key = cleaned.lower()
@@ -196,27 +260,63 @@ def _heuristic_parse(
     performing_djs: list[str] = []
     event_name = ""
 
-    # Common patterns: "ARTIST @ EVENT" or "ARTIST - EVENT Live Set"
+    # Common patterns:
+    # 1) "ARTIST [B2B ARTIST2] [LIVE] @ EVENT"
+    # 2) "ARTIST [F2F/B2B ARTIST2] Live at/on/from/in EVENT"
+    # 3) "ARTIST | EVENT" or "ARTIST - EVENT Live Set"
     at_match = re.search(r"(.+?)\s+@\s+(.+)", title)
+    live_loc_match = (
+        None
+        if at_match
+        else re.search(
+            r"^(.+?)\s+\blive\s+(?:at|on|from|in)\s+(.+)$",
+            title,
+            flags=re.IGNORECASE,
+        )
+    )
     if at_match:
         left = at_match.group(1).strip()
         event_name = at_match.group(2).strip()
-        for part in re.split(r"\s+(?:b2b|B2B|&|,)\s+", left):
-            if part.strip():
-                performing_djs.append(part.strip())
+        for part in _DJ_SPLIT_AT_RE.split(left):
+            cleaned = clean_dj_name(part)
+            if cleaned:
+                performing_djs.append(cleaned)
+    elif live_loc_match:
+        left = live_loc_match.group(1).strip()
+        event_name = _DJ_TRAILING_BRACKET_NOISE_RE.sub(
+            "", live_loc_match.group(2).strip()
+        ).strip()
+        for part in _DJ_SPLIT_B2B_RE.split(left):
+            cleaned = clean_dj_name(part)
+            if cleaned:
+                performing_djs.append(cleaned)
+    elif " | " in title:
+        left, right = title.split(" | ", 1)
+        event_name = _DJ_TRAILING_BRACKET_NOISE_RE.sub("", right.strip()).strip()
+        for part in _DJ_SPLIT_B2B_RE.split(left):
+            cleaned = clean_dj_name(part)
+            if cleaned:
+                performing_djs.append(cleaned)
     else:
         dash = re.split(r"\s+[-–—]\s+", title, maxsplit=1)
         if dash:
-            performing_djs.append(
-                re.sub(r"\s+(Live Set|DJ Set|Mix).*$", "", dash[0], flags=re.I).strip()
-            )
+            left_raw = re.sub(
+                r"\s+(Live Set|DJ Set|Mix).*$", "", dash[0], flags=re.I
+            ).strip()
+            for part in _DJ_SPLIT_B2B_RE.split(left_raw):
+                cleaned = clean_dj_name(part)
+                if cleaned:
+                    performing_djs.append(cleaned)
             if len(dash) > 1:
-                event_name = re.sub(
-                    r"\s*(Live Set|DJ Set|Full Set|Mix).*$",
-                    "",
-                    dash[1],
-                    flags=re.I,
+                event_cleaned = _DJ_TRAILING_BRACKET_NOISE_RE.sub(
+                    "", dash[1].strip()
                 ).strip()
+                event_name = re.sub(
+                    r"\s*[\(\[]?\s*(?:Live Set|DJ Set|Full Set|Mix).*$",
+                    "",
+                    event_cleaned,
+                    flags=re.I,
+                ).strip(" \t\r\n-–—([")
 
     tracks: list[dict[str, Any]] = []
     line_re = re.compile(

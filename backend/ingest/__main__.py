@@ -19,6 +19,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 load_dotenv(REPO_ROOT / ".env")
 
+from app.db import db_path as resolve_default_db_path  # noqa: E402
 from ingest.pipeline import (  # noqa: E402
     DEFAULT_INPUT,
     FIXTURE_HISTORY,
@@ -71,6 +72,24 @@ from ingest.spotify_pipeline import (  # noqa: E402
     default=False,
     help="Skip live YouTube/Gemini/MusicBrainz calls; use fixtures + heuristics",
 )
+@click.option(
+    "--reclassify",
+    is_flag=True,
+    default=False,
+    help=(
+        "Backfill missing category_id / poisoned stubs (online), re-run video "
+        "classification across the DB, clean '- Topic' tracks, and deduplicate genres"
+    ),
+)
+@click.option(
+    "--reparse-sets",
+    is_flag=True,
+    default=False,
+    help=(
+        "Re-run Gemini tracklist parsing on live_set videos even if already "
+        "gemini_fetched=1 (preserves existing data on failure and cached genres)"
+    ),
+)
 @click.option("--year", default=2026, show_default=True, help="Filter history to this year")
 @click.option(
     "--db",
@@ -84,6 +103,8 @@ def main(
     spotify_path: Path | None,
     fixture: bool,
     offline: bool,
+    reclassify: bool,
+    reparse_sets: bool,
     year: int,
     db_path: Path | None,
 ) -> None:
@@ -94,10 +115,15 @@ def main(
     run_spotify = fixture or spotify_requested
     default_history = resolve_watch_history_path(None)
     env_history_set = bool((os.getenv("WATCH_HISTORY_PATH") or "").strip())
-    # YouTube runs on --fixture, explicit --input, WATCH_HISTORY_PATH env, or when
-    # neither Spotify-only nor fixture was requested and the default file exists.
-    run_youtube = fixture or input_path is not None or (
-        not spotify_requested and (env_history_set or default_history.exists())
+    # YouTube runs on --fixture, explicit --input, --reclassify/--reparse-sets,
+    # WATCH_HISTORY_PATH env, or when neither Spotify-only nor fixture was requested
+    # and the default file exists.
+    run_youtube = (
+        fixture
+        or input_path is not None
+        or reclassify
+        or reparse_sets
+        or (not spotify_requested and (env_history_set or default_history.exists()))
     )
 
     if not run_youtube and not run_spotify:
@@ -113,7 +139,23 @@ def main(
         )
         raise SystemExit(2)
 
-    if run_youtube and not fixture and input_path is None and not default_history.exists():
+    target_db = db_path if db_path is not None else resolve_default_db_path()
+    db_maintenance_only = (
+        (reclassify or reparse_sets)
+        and not fixture
+        and input_path is None
+        and not env_history_set
+        and not default_history.exists()
+        and target_db.exists()
+    )
+
+    if (
+        run_youtube
+        and not fixture
+        and input_path is None
+        and not default_history.exists()
+        and not db_maintenance_only
+    ):
         click.echo(
             f"No watch history found at {default_history}.\n"
             f"  • Drop Takeout JSON at: {DEFAULT_INPUT}\n"
@@ -140,6 +182,8 @@ def main(
             year=year,
             offline=offline,
             use_fixture=fixture,
+            reclassify=reclassify,
+            reparse_sets=reparse_sets,
         )
         result["youtube"] = yt_stats
 
