@@ -69,7 +69,8 @@ LIVE_SET_SCHEMA: dict[str, Any] = {
                     "artist": {"type": "string"},
                     "title": {"type": "string"},
                     "remix_artist": {
-                        "type": ["string", "null"],
+                        "type": "string",
+                        "nullable": True,
                         "description": "Remixer if present, else null",
                     },
                 },

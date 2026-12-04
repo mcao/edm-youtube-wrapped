@@ -191,3 +191,34 @@ def test_fetch_top_comments_header_and_403_handling() -> None:
             fetch_top_comments("Vid02", "yt-api-secret", client=client)
 
     assert seen_headers == ["yt-api-secret", "yt-api-secret"]
+
+
+def test_gemini_response_schemas_valid_for_google_genai() -> None:
+    """Both live-set and genre schemas must validate cleanly with real google-genai."""
+    from google.genai import _transformers, types
+
+    from ingest.gemini import LIVE_SET_SCHEMA, LIVE_SET_SYSTEM_INSTRUCTION
+    from ingest.genres import GENRE_SYSTEM_INSTRUCTION, _genre_response_schema
+
+    live_cfg = types.GenerateContentConfig(
+        system_instruction=LIVE_SET_SYSTEM_INSTRUCTION,
+        response_mime_type="application/json",
+        response_schema=LIVE_SET_SCHEMA,
+    )
+    assert live_cfg.response_mime_type == "application/json"
+
+    live_schema = _transformers.t_schema(None, LIVE_SET_SCHEMA)
+    remix_schema = live_schema.properties["tracks"].items.properties["remix_artist"]
+    assert remix_schema.type == types.Type.STRING
+    assert remix_schema.nullable is True
+
+    genre_schema_dict = _genre_response_schema()
+    genre_cfg = types.GenerateContentConfig(
+        system_instruction=GENRE_SYSTEM_INSTRUCTION,
+        response_mime_type="application/json",
+        response_schema=genre_schema_dict,
+    )
+    assert genre_cfg.response_mime_type == "application/json"
+    genre_schema = _transformers.t_schema(None, genre_schema_dict)
+    assert genre_schema.type == types.Type.OBJECT
+
