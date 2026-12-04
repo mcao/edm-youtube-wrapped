@@ -7,6 +7,16 @@ import os
 import re
 from typing import Any
 
+# gemini-2.0-flash / gemini-2.0-flash-lite are shut down; use current Flash family.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_LITE_MODEL = "gemini-3.5-flash-lite"
+
+
+def resolve_gemini_model(default: str = DEFAULT_GEMINI_MODEL) -> str:
+    """Model id from GEMINI_MODEL env, else *default* (Flash or Flash-Lite)."""
+    return (os.getenv("GEMINI_MODEL") or "").strip() or default
+
+
 LIVE_SET_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
@@ -140,7 +150,7 @@ def parse_live_set(
             f"TIMESTAMP SOURCE:\n{(timestamp_text or '')[:6000]}"
         )
         response = client.models.generate_content(
-            model="gemini-2.0-flash",
+            model=resolve_gemini_model(DEFAULT_GEMINI_MODEL),
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
