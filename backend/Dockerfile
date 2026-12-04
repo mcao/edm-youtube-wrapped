@@ -13,10 +13,16 @@ COPY data /app/data
 
 WORKDIR /app/backend
 ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
     WRAPPED_DB_PATH=/app/var/wrapped.db
 
-RUN mkdir -p /app/var \
-    && chmod +x /app/backend/docker-entrypoint.sh
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /usr/sbin/nologin appuser \
+    && mkdir -p /app/var \
+    && chown -R appuser:appuser /app/var \
+    && chmod 755 /app/backend/docker-entrypoint.sh
+
+USER appuser
 
 EXPOSE 8000
 

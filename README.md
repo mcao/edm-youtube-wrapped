@@ -20,6 +20,26 @@ docker compose up --build
 
 Open [http://localhost:5173](http://localhost:5173) (nginx serves the SPA and proxies `/api`). Direct API: [http://localhost:8000/api/health](http://localhost:8000/api/health).
 
+### Using your host `wrapped.db` with Docker
+
+The default `docker compose up --build` keeps its fixture DB in a named Docker volume (`wrapped-data`) so demos stay zero-config. To share your real host `./wrapped.db` (created natively or ingested via Docker), layer the opt-in `docker-compose.local.yml` override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+
+`docker-compose.local.yml` bind-mounts the host directory (`${WRAPPED_HOST_DB_DIR:-.}` → `/app/host-db`) and points `WRAPPED_DB_PATH` at `/app/host-db/wrapped.db`. Mounting the containing directory instead of a single file keeps SQLite WAL sidecars (`wrapped.db-wal`, `wrapped.db-shm`) persisted alongside `wrapped.db` and avoids Docker creating a directory if `wrapped.db` does not exist yet.
+
+Re-ingest directly into your host `./wrapped.db`:
+
+```bash
+# drop Takeout at data/watch-history.json and/or Spotify JSON in data/spotify/ first
+docker compose -f docker-compose.yml -f docker-compose.local.yml run --rm backend \
+  python -m ingest --input /app/data/watch-history.json --spotify
+```
+
+On Linux, if your host user ID differs from `1000:1000` (the non-root `appuser` inside the backend image), pass `LOCAL_UID=$(id -u) LOCAL_GID=$(id -g)` in front of the `docker compose` command.
+
 ### Env file / API keys (never bake secrets into images)
 
 Secrets stay on the host. Images do **not** `COPY` `.env`, and `.dockerignore` excludes it.
@@ -49,7 +69,7 @@ Secrets stay on the host. Images do **not** `COPY` `.env`, and `.dockerignore` e
      backend python -m ingest --input /app/data/watch-history.json
    ```
 
-Re-ingest with live APIs (keys from the mounted / injected `.env`):
+Re-ingest into the default Docker volume with live APIs (keys from the mounted / injected `.env`):
 
 ```bash
 # drop Takeout at data/watch-history.json first
@@ -96,19 +116,39 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` → `http://127.0.0.1:8000`.
 
-## Tests
+## Tests & CI
 
-Offline unit tests (no network) cover watch-history duration deltas, `classify_video` rules, and genre `normalize_tags`:
+### Backend
+
+Offline unit tests (no network) cover watch-history duration deltas, `classify_video` rules, genre `normalize_tags`, ingest, and API responses:
 
 ```bash
 cd backend
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-pytest
+pip install -r requirements-dev.txt
+pytest -v
 ```
 
-Or: `python -m pytest` from `backend/`.
+### Frontend
+
+Unit/component tests (Vitest + Testing Library), linting (`oxlint`), strict test type-checking, and production build:
+
+```bash
+cd frontend
+npm ci
+npm test
+npm run lint
+npx tsc -p tsconfig.test.json --noEmit
+npm run build
+```
+
+### GitHub Actions CI
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs two parallel jobs on every push to `main` and every pull request targeting `main` (canceling redundant in-progress runs per ref):
+
+- **`backend`** (Python 3.12): installs `backend/requirements-dev.txt`, runs `pytest -v`, and verifies an offline fixture ingest smoke check (`python -m ingest --fixture --db /tmp/ci-fixture.db`).
+- **`frontend`** (Node 22): installs with `npm ci` and runs `npm test`, `npm run lint`, `npx tsc -p tsconfig.test.json --noEmit`, and `npm run build`.
 
 ## Environment variables
 
@@ -200,18 +240,23 @@ Story sections: total hours, top sets, top DJs (YouTube modes), top artists, top
 ## Project layout
 
 ```
+.github/
+  workflows/
+    ci.yml                 # GitHub Actions CI (backend + frontend)
 backend/
-  app/           # FastAPI + stats
-  ingest/        # CLI + enrichment modules
+  app/                     # FastAPI + stats
+  ingest/                  # CLI + enrichment modules
   Dockerfile
   docker-entrypoint.sh
   requirements.txt
-frontend/        # Vite React app (+ nginx Dockerfile for Compose)
+  requirements-dev.txt
+frontend/                  # Vite React app (+ nginx Dockerfile for Compose)
 data/
-  fixtures/            # synthetic Takeout + Spotify + enrichment
-  spotify/             # your Spotify export JSON (gitignored; README tracked)
-  watch-history.json   # your real Takeout (gitignored)
+  fixtures/                # synthetic Takeout + Spotify + enrichment
+  spotify/                 # your Spotify export JSON (gitignored; README tracked)
+  watch-history.json       # your real Takeout (gitignored)
 docker-compose.yml
+docker-compose.local.yml   # opt-in host wrapped.db override (WAL-safe directory mount)
 .env.example
-wrapped.db       # generated (gitignored; Compose uses a named volume)
+wrapped.db                 # generated (gitignored; default Compose uses a named volume)
 ```
