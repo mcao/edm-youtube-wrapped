@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sys
 from pathlib import Path
 
@@ -17,7 +19,12 @@ if str(BACKEND_ROOT) not in sys.path:
 
 load_dotenv(REPO_ROOT / ".env")
 
-from ingest.pipeline import DEFAULT_INPUT, FIXTURE_HISTORY, run_ingest  # noqa: E402
+from ingest.pipeline import (  # noqa: E402
+    DEFAULT_INPUT,
+    FIXTURE_HISTORY,
+    resolve_watch_history_path,
+    run_ingest,
+)
 from ingest.spotify_pipeline import (  # noqa: E402
     DEFAULT_SPOTIFY_DIR,
     FIXTURE_SPOTIFY_DIR,
@@ -31,7 +38,10 @@ from ingest.spotify_pipeline import (  # noqa: E402
     "input_path",
     type=click.Path(path_type=Path, exists=False),
     default=None,
-    help=f"Path to Google Takeout watch-history.json (default: {DEFAULT_INPUT})",
+    help=(
+        "Path to Google Takeout watch-history.json "
+        f"(default: WATCH_HISTORY_PATH env var or {DEFAULT_INPUT})"
+    ),
 )
 @click.option(
     "--spotify",
@@ -78,12 +88,16 @@ def main(
     db_path: Path | None,
 ) -> None:
     """Ingest YouTube Takeout and/or Spotify privacy export into wrapped.db."""
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+
     spotify_requested = spotify_path is not None
     run_spotify = fixture or spotify_requested
-    # YouTube runs on --fixture, explicit --input, default Takeout drop, or when
+    default_history = resolve_watch_history_path(None)
+    env_history_set = bool((os.getenv("WATCH_HISTORY_PATH") or "").strip())
+    # YouTube runs on --fixture, explicit --input, WATCH_HISTORY_PATH env, or when
     # neither Spotify-only nor fixture was requested and the default file exists.
     run_youtube = fixture or input_path is not None or (
-        not spotify_requested and DEFAULT_INPUT.exists()
+        not spotify_requested and (env_history_set or default_history.exists())
     )
 
     if not run_youtube and not run_spotify:
@@ -91,6 +105,7 @@ def main(
             "Nothing to ingest.\n"
             f"  • Drop Takeout JSON at: {DEFAULT_INPUT}\n"
             f"  • Drop Spotify export under: {DEFAULT_SPOTIFY_DIR}\n"
+            f"  • Or set WATCH_HISTORY_PATH=/path/to/watch-history.json\n"
             f"  • Or pass: --input /path/to/watch-history.json\n"
             f"  • Or pass: --spotify [path/to/spotify/export]\n"
             f"  • Or demo with: python -m ingest --fixture\n",
@@ -98,15 +113,23 @@ def main(
         )
         raise SystemExit(2)
 
-    if run_youtube and not fixture and input_path is None and not DEFAULT_INPUT.exists():
+    if run_youtube and not fixture and input_path is None and not default_history.exists():
         click.echo(
-            "No watch history found.\n"
+            f"No watch history found at {default_history}.\n"
             f"  • Drop Takeout JSON at: {DEFAULT_INPUT}\n"
+            f"  • Or set WATCH_HISTORY_PATH=/path/to/watch-history.json\n"
             f"  • Or pass: --input /path/to/watch-history.json\n"
             f"  • Or demo with: python -m ingest --fixture\n",
             err=True,
         )
         raise SystemExit(2)
+
+    if run_youtube and not fixture and not offline and not (os.getenv("YOUTUBE_API_KEY") or "").strip():
+        click.echo(
+            "Warning: YOUTUBE_API_KEY is not set; forcing offline mode "
+            "(skipping live YouTube, Gemini, and MusicBrainz API calls).",
+            err=True,
+        )
 
     result: dict = {}
 

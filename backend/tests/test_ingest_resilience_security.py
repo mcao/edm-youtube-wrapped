@@ -116,7 +116,7 @@ def test_c1_videos_and_listens_committed_before_live_set_network_io(
     monkeypatch.setenv("YOUTUBE_API_KEY", "yt-secret")
     monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
 
-    def fake_fetch_videos(ids: list[str], api_key: str) -> dict[str, dict[str, Any]]:
+    def fake_fetch_videos(ids: list[str], api_key: str, **kwargs: Any) -> dict[str, dict[str, Any]]:
         return {
             vid: {
                 "title": f"{vid} Live Set",
@@ -152,7 +152,7 @@ def test_c1_videos_and_listens_committed_before_live_set_network_io(
         }
 
     monkeypatch.setattr(pipeline_mod, "fetch_videos", fake_fetch_videos)
-    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key: [])
+    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key, **kw: [])
     monkeypatch.setattr(pipeline_mod, "parse_live_set", fake_parse_live_set)
 
     with pytest.raises(RuntimeError, match="Simulated mid-run crash on set #2"):
@@ -192,7 +192,7 @@ def test_c1_artist_genre_lookups_commit_independently(
     monkeypatch.setenv("YOUTUBE_API_KEY", "yt-secret")
     monkeypatch.setenv("GEMINI_API_KEY", "gem-secret")
 
-    def fake_fetch_videos(ids: list[str], api_key: str) -> dict[str, dict[str, Any]]:
+    def fake_fetch_videos(ids: list[str], api_key: str, **kwargs: Any) -> dict[str, dict[str, Any]]:
         return {
             "SongAAA0001": {
                 "title": "Alpha - Track 1",
@@ -271,7 +271,7 @@ def test_c2_offline_run_does_not_poison_youtube_or_gemini_fetched(
 
     fetched_ids_seen: list[str] = []
 
-    def fake_fetch_videos(ids: list[str], api_key: str) -> dict[str, dict[str, Any]]:
+    def fake_fetch_videos(ids: list[str], api_key: str, **kwargs: Any) -> dict[str, dict[str, Any]]:
         fetched_ids_seen.extend(ids)
         return {
             "LiveSet001a": {
@@ -293,7 +293,7 @@ def test_c2_offline_run_does_not_poison_youtube_or_gemini_fetched(
         }
 
     monkeypatch.setattr(pipeline_mod, "fetch_videos", fake_fetch_videos)
-    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key: [])
+    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key, **kw: [])
     monkeypatch.setattr(
         pipeline_mod,
         "parse_live_set",
@@ -338,7 +338,7 @@ def test_c2_failed_gemini_stays_unfetched_but_genuine_empty_parse_is_cached(
     monkeypatch.setattr(
         pipeline_mod,
         "fetch_videos",
-        lambda ids, key: {
+        lambda ids, key, **kw: {
             "LiveSetFal1": {
                 "title": "DJ Test Live Set",
                 "description": "No tracklist here",
@@ -349,7 +349,7 @@ def test_c2_failed_gemini_stays_unfetched_but_genuine_empty_parse_is_cached(
             }
         },
     )
-    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key: [])
+    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key, **kw: [])
     monkeypatch.setattr(pipeline_mod, "fetch_artist_tags", lambda artist, **kw: [])
 
     # Run 1: Gemini raises an exception -> fallback heuristic runs, gemini_fetched stays 0
@@ -430,7 +430,7 @@ def test_c2_youtube_403_comments_disabled_vs_quota_error(
     monkeypatch.setattr(
         pipeline_mod,
         "fetch_videos",
-        lambda ids, key: {
+        lambda ids, key, **kw: {
             vid: {
                 "title": f"{vid} Live Set",
                 "description": "",
@@ -443,7 +443,7 @@ def test_c2_youtube_403_comments_disabled_vs_quota_error(
         },
     )
 
-    def fake_comments(vid: str, api_key: str) -> list[str]:
+    def fake_comments(vid: str, api_key: str, **kwargs: Any) -> list[str]:
         if vid == "LiveQuota01":
             req = httpx.Request("GET", "https://www.googleapis.com/youtube/v3/commentThreads")
             resp = httpx.Response(403, json=quota_body, request=req)

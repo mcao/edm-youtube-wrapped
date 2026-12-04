@@ -143,7 +143,7 @@ def test_h1_pipeline_uses_video_duration_for_session_end_listens(
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.setattr(
         "ingest.pipeline.fetch_videos",
-        lambda ids, key: {
+        lambda ids, key, **kw: {
             "LiveSet90aa": {
                 "title": "Charlotte de Witte @ Awakenings 2026 Live Set",
                 "description": "",
@@ -170,7 +170,7 @@ def test_h1_pipeline_uses_video_duration_for_session_end_listens(
             },
         },
     )
-    monkeypatch.setattr("ingest.pipeline.fetch_top_comments", lambda vid, key: [])
+    monkeypatch.setattr("ingest.pipeline.fetch_top_comments", lambda vid, key, **kw: [])
     monkeypatch.setattr(
         "ingest.pipeline.fetch_artist_tags", lambda artist, **kwargs: []
     )

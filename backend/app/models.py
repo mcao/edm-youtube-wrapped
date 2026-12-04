@@ -12,6 +12,7 @@ SongBadge = Literal["live_sets", "yt_music", "both", "spotify"]
 
 class SummaryStats(BaseModel):
     mode: Mode
+    year: int = 2026
     total_hours: float
     total_listens: int
     sets_played: int
