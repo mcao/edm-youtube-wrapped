@@ -154,7 +154,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
       <StorySection
         eyebrow="Frequency"
         title="Top genres"
-        subtitle="Normalized from Last.fm tags into clean EDM lanes."
+        subtitle="Normalized MusicBrainz / Gemini tags into clean EDM lanes."
       >
         <GenreChart genres={data.top_genres} />
       </StorySection>

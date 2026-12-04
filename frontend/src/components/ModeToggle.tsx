@@ -17,7 +17,7 @@ export function ModeToggle({
     <div
       role="tablist"
       aria-label="Listening mode"
-      className="relative mx-auto flex w-full max-w-xl rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-md"
+      className="relative flex w-full max-w-xl rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-md"
     >
       {OPTIONS.map((opt) => {
         const active = mode === opt.id

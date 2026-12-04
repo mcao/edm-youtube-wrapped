@@ -16,7 +16,7 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
   }))
 
   if (!data.length) {
-    return <p className="text-fog">No genre tags yet — run ingest with Last.fm or fixtures.</p>
+    return <p className="text-fog">No genre tags yet — run ingest with MusicBrainz / Gemini or fixtures.</p>
   }
 
   return (
