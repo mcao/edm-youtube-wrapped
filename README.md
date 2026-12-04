@@ -41,6 +41,20 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` → `http://127.0.0.1:8000`.
 
+## Tests
+
+Offline unit tests (no network) cover watch-history duration deltas, `classify_video` rules, and genre `normalize_tags`:
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+pytest
+```
+
+Or: `python -m pytest` from `backend/`.
+
 ## Environment variables
 
 Copy `.env.example` → `.env` (never commit real keys):
