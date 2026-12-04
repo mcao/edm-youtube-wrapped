@@ -430,6 +430,11 @@ def wrapped(
             "when true, also include featured / secondary artists (e.g. ft. vocalists)."
         ),
     ),
+    tz: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone (e.g. America/Los_Angeles) for listening rhythm buckets.",
+    ),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> WrappedResponse:
     try:
@@ -457,7 +462,13 @@ def wrapped(
                 status_code=404,
                 detail="No listens in wrapped.db. Run: python -m ingest --fixture",
             )
-        return build_wrapped(conn, mode, year=year, include_featured=include_featured)
+        return build_wrapped(
+            conn,
+            mode,
+            year=year,
+            include_featured=include_featured,
+            tz_name=tz,
+        )
     except sqlite3.Error as exc:
         logger.exception("Database error in /api/wrapped (%s): %s", type(exc).__name__, exc)
         raise HTTPException(

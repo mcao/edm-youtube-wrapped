@@ -100,9 +100,8 @@ describe('buildStorySlides', () => {
 
     expect(topSet).toMatchObject({
       kind: 'top_set',
-      accent: 'Awakenings Summer 2025',
-      lines: ['Charlotte de Witte · Enrico Sangiuliano', '4 plays'],
-      footnote: 'Charlotte de Witte @ Awakenings Full Set',
+      accent: 'Charlotte de Witte @ Awakenings',
+      lines: ['4 plays', '1h 30m listened'],
     })
 
     expect(topDj).toMatchObject({
@@ -355,13 +354,107 @@ describe('buildStorySlides', () => {
 
     expect(topSetSlide).toMatchObject({
       accent: 'Boiler Room Warehouse Session',
-      lines: ['Unknown DJ', '1 play'],
-      footnote: undefined,
+      lines: ['1 play', '1h listened'],
     })
     expect(topDjSlide).toMatchObject({
       accent: 'Peggy Gou',
       lines: ['1 set', '1 play'],
     })
+  })
+
+  it('includes local timezone, festival year breakdown, top artist songs/sets, and top artists per subgenre', () => {
+    const singleYearFestivalData = makeWrappedData({
+      top_festivals: [
+        {
+          name: 'Ultra Miami',
+          set_count: 2,
+          listen_count: 5,
+          total_seconds: 7200,
+          djs: ['Martin Garrix'],
+          year_counts: { '2025': 2 },
+        },
+      ],
+      top_artists: [
+        {
+          name: 'Martin Garrix',
+          play_count: 42,
+          total_seconds: 9000,
+          sources: ['live_set'],
+          top_songs: [
+            { title: 'Carry You', play_count: 10 },
+            { title: 'High On Life', play_count: 8 },
+            { title: 'Starlight', play_count: 6 },
+            { title: 'Animals', play_count: 4 },
+          ],
+          top_sets: [
+            { title: 'MARTIN GARRIX LIVE @ RED ROCKS 2025 (Full Set)', play_count: 5 },
+            { title: 'Martin Garrix @ Ultra Miami 2026 [4K]', play_count: 3 },
+          ],
+        },
+      ],
+      top_genres: [
+        {
+          genre: 'Electro House',
+          weight: 30,
+          share: 0.5,
+          top_artists: ['Martin Garrix', 'DubVision', 'Mesto', 'Blinders'],
+        },
+      ],
+      listening_rhythm: {
+        peak_month: '2026-09',
+        peak_month_hours: 34.4,
+        peak_hour: 20,
+        peak_period: 'Evening',
+        peak_weekday: 'Friday',
+        active_days: 90,
+        timezone: 'America/Los_Angeles',
+      },
+    })
+
+    const singleSlides = buildStorySlides(singleYearFestivalData, 'live_sets')
+    const rhythmSlide = singleSlides.find((s) => s.id === 'rhythm')
+    const festivalSlide = singleSlides.find((s) => s.id === 'top-festival')
+    const artistSlide = singleSlides.find((s) => s.id === 'top-artist')
+    const genreSlide = singleSlides.find((s) => s.id === 'genres')
+
+    expect(rhythmSlide?.lines?.[1]).toMatch(/^Evening · 8 PM (PST|PDT)$/)
+    expect(festivalSlide?.accent).toBe('Ultra Miami 2025')
+    expect(artistSlide?.sections).toEqual([
+      {
+        heading: 'Top songs',
+        items: [
+          { primary: 'Carry You', secondary: '10×' },
+          { primary: 'High On Life', secondary: '8×' },
+          { primary: 'Starlight', secondary: '6×' },
+        ],
+      },
+      {
+        heading: 'Top sets',
+        items: [
+          { primary: 'RED ROCKS 2025', secondary: '5×' },
+          { primary: 'Ultra Miami 2026', secondary: '3×' },
+        ],
+      },
+    ])
+    expect(genreSlide?.ranks?.[0]?.subtext).toBe('Martin Garrix · DubVision · Mesto')
+
+    // Multi-year festival shows year breakdown line
+    const multiYearData = makeWrappedData({
+      top_festivals: [
+        {
+          name: 'Ultra Miami',
+          set_count: 7,
+          listen_count: 15,
+          total_seconds: 21600,
+          djs: ['Martin Garrix', 'Alesso'],
+          year_counts: { '2026': 3, '2025': 4 },
+        },
+      ],
+    })
+    const multiSlides = buildStorySlides(multiYearData, 'live_sets')
+    const multiFestSlide = multiSlides.find((s) => s.id === 'top-festival')
+    expect(multiFestSlide?.accent).toBe('Ultra Miami')
+    expect(multiFestSlide?.lines).toContain('Years · 2026 (3) · 2025 (4)')
   })
 
   it('adds rhythm and top-festival slides plus recap highlights when top_festivals and listening_rhythm are populated', () => {

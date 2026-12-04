@@ -85,11 +85,57 @@ export function formatMonthName(value: string): string {
   return mapped ?? trimmed
 }
 
-export function formatUtcHour(hour: number): string {
+export function detectBrowserTimezone(): string | undefined {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return tz && tz.trim() ? tz.trim() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function shortTimezoneLabel(timezone?: string | null): string {
+  if (!timezone || timezone.toUpperCase() === 'UTC') return 'UTC'
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      timeZoneName: 'short',
+    }).formatToParts(new Date())
+    const tzPart = parts.find((part) => part.type === 'timeZoneName')?.value?.trim()
+    return tzPart || ''
+  } catch {
+    return ''
+  }
+}
+
+export function formatHour(hour: number, timezone?: string | null): string {
   const normalized = ((Math.trunc(hour) % 24) + 24) % 24
   const period = normalized >= 12 ? 'PM' : 'AM'
   const hour12 = normalized % 12 === 0 ? 12 : normalized % 12
-  return `${hour12} ${period} UTC`
+  const tzLabel = shortTimezoneLabel(timezone)
+  return tzLabel ? `${hour12} ${period} ${tzLabel}` : `${hour12} ${period}`
+}
+
+export function formatUtcHour(hour: number): string {
+  return formatHour(hour, 'UTC')
+}
+
+const SET_TITLE_NOISE_BRACKET_RE =
+  /\s*[\(\[]\s*(?:(?:official\s+)?(?:full|partial|live)(?:[\s-]+dj)?[\s-]+set\b[^\)\]]*|4k(?:@?60(?:fps)?)?|8k|hd|hdr|livestream|official\s+(?:video|audio)|volume\s+corrected|setlist)\s*[\)\]]/gi
+const SET_TITLE_TRAILING_NOISE_RE =
+  /\s*(?:(?:\||[-–—])\s*)?(?:official\s+)?(?:full|partial)(?:[\s-]+dj)?[\s-]+set\s*$|\s*(?:\||[-–—])\s*(?:dj[\s-]+set|live[\s-]+set|4k(?:@?60(?:fps)?)?|livestream)\s*$/i
+
+export function cleanSetTitle(title: string): string {
+  let cleaned = title.replace(/\s+/g, ' ').trim()
+  if (!cleaned) return ''
+  for (let i = 0; i < 4; i += 1) {
+    const prev = cleaned
+    cleaned = cleaned.replace(SET_TITLE_NOISE_BRACKET_RE, '').trim()
+    cleaned = cleaned.replace(SET_TITLE_TRAILING_NOISE_RE, '').trim()
+    cleaned = cleaned.replace(/\s*[\|–—-]\s*$/, '').trim()
+    if (cleaned === prev) break
+  }
+  return cleaned.replace(/\s+/g, ' ').trim() || title.trim()
 }
 
 const REMIX_SUFFIX_RE = /\b(remix|edit|bootleg)\s*$/i

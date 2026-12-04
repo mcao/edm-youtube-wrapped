@@ -12,9 +12,9 @@ import {
 } from 'recharts'
 import {
   formatCompactHours,
+  formatHour,
   formatListens,
   formatMonthName,
-  formatUtcHour,
   resolveWrappedYear,
 } from '../lib/format'
 import type { ListeningRhythm, MonthlyListening } from '../lib/types'
@@ -73,7 +73,8 @@ function buildRhythmTiles(rhythm: ListeningRhythm): RhythmTile[] {
   }
 
   if (rhythm.peak_period || rhythm.peak_hour !== null) {
-    const formattedHour = rhythm.peak_hour !== null ? formatUtcHour(rhythm.peak_hour) : undefined
+    const formattedHour =
+      rhythm.peak_hour !== null ? formatHour(rhythm.peak_hour, rhythm.timezone) : undefined
     tiles.push({
       id: 'peak-window',
       label: 'Peak window',

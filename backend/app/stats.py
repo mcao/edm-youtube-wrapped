@@ -17,6 +17,7 @@ from .artist_credits import (
     split_primary_and_featured_artists,
 )
 from .models import (
+    ArtistHighlight,
     GenreSlice,
     Mode,
     SongVersion,
@@ -28,13 +29,66 @@ from .models import (
     TopSong,
     WrappedResponse,
 )
-from .story_metrics import build_listening_timeline, normalize_festival_name
+from .story_metrics import (
+    build_listening_timeline,
+    extract_event_year,
+    normalize_festival_name,
+)
 
 DEFAULT_WRAPPED_YEAR = 2026
 TOP_LIST_LIMIT = 20
-UMBRELLA_GENRES: frozenset[str] = frozenset({"Electronic", "Dance", "EDM", "Club"})
-UMBRELLA_GENRE_FACTOR = 0.25
+ARTIST_HIGHLIGHT_LIMIT = 5
+GENRE_TOP_ARTISTS_LIMIT = 4
+
+# Non-genre MusicBrainz / Last.fm meta-tags to drop before aggregation.
+EXCLUDED_GENRE_TAGS: frozenset[str] = frozenset(
+    {"special purpose artist", "seen live", "unknown", "music", "various artists"}
+)
+
+# Broad umbrella genres dropped (0x) whenever an artist has specific subgenres,
+# while remaining 1.0x for artists who ONLY carry broad umbrella tags.
+UMBRELLA_GENRES: frozenset[str] = frozenset(
+    {
+        "Electronic",
+        "Dance",
+        "EDM",
+        "Club",
+        "House",
+        "Pop",
+        "Dance-Pop",
+        "Electropop",
+        "Bass",
+        "Electro",
+    }
+)
+UMBRELLA_GENRE_FACTOR = 0.0
 _UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_GENRES)
+
+# Non-EDM crossover genres down-weighted when an artist also has explicit EDM subgenres.
+CROSSOVER_NON_EDM_GENRES: frozenset[str] = frozenset(
+    {
+        "Indie",
+        "Rock",
+        "Hip-Hop",
+        "Hip Hop",
+        "Rap",
+        "R&B",
+        "RnB",
+        "Alternative",
+        "Pop Rock",
+        "Indie Pop",
+        "Indie Rock",
+        "Folk",
+        "Singer-Songwriter",
+        "Soul",
+        "Funk",
+        "Disco",
+    }
+)
+CROSSOVER_GENRE_FACTOR = 0.15
+_CROSSOVER_GENRES_LOWER: frozenset[str] = frozenset(
+    g.lower() for g in CROSSOVER_NON_EDM_GENRES
+)
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
 _VERSION_PAREN_RE = re.compile(
     r"\s*[\(\[]"
@@ -186,11 +240,11 @@ def _build_grouped_top_songs(
     *,
     is_all_mode: bool = False,
     default_badge: str | None = None,
-    limit: int = TOP_LIST_LIMIT,
+    limit: int | None = TOP_LIST_LIMIT,
 ) -> tuple[list[TopSong], int]:
     """Group songs by base track across versions/remixes, promoting the most-played version as master.
 
-    Returns ``(top_songs[:limit], unique_song_family_count)``.
+    Returns ``(top_songs[:limit], unique_song_family_count)`` (or all sorted songs when ``limit`` is None).
     """
     by_ns_title: dict[tuple[str, str], list[tuple[tuple, dict, set[str]]]] = defaultdict(list)
 
@@ -334,7 +388,44 @@ def _build_grouped_top_songs(
         )
 
     grouped_songs.sort(key=lambda s: (s.play_count, s.total_seconds), reverse=True)
-    return grouped_songs[:limit], len(all_clusters)
+    result = grouped_songs if limit is None else grouped_songs[:limit]
+    return result, len(all_clusters)
+
+
+def _format_song_highlight_title(song: TopSong) -> str:
+    if song.remix_artist:
+        return f"{song.title} ({_format_version_label(song.remix_artist)})"
+    return song.title
+
+
+def _build_artist_top_songs_map(
+    grouped_songs: list[TopSong],
+    *,
+    include_featured: bool,
+    limit: int = ARTIST_HIGHLIGHT_LIMIT,
+) -> dict[str, list[ArtistHighlight]]:
+    """Map canonical artist key -> top grouped songs (sorted by plays/duration)."""
+    by_artist: dict[str, list[ArtistHighlight]] = defaultdict(list)
+    for song in grouped_songs:
+        artist_keys: set[str] = set()
+        for credit in _credits_for_artist_agg(
+            song.artist, include_featured=include_featured
+        ):
+            artist_keys.add(canonical_artist_key(credit) or credit.lower())
+        for version in song.versions:
+            for credit in _credits_for_artist_agg(
+                version.artist, include_featured=include_featured
+            ):
+                artist_keys.add(canonical_artist_key(credit) or credit.lower())
+
+        display_title = _format_song_highlight_title(song)
+        for artist_key in artist_keys:
+            bucket = by_artist[artist_key]
+            if len(bucket) < limit:
+                bucket.append(
+                    ArtistHighlight(title=display_title, play_count=song.play_count)
+                )
+    return by_artist
 
 
 def _pick_best_display_name(display_counts: dict[str, int]) -> str:
@@ -497,21 +588,28 @@ def _genre_slices(
     conn: sqlite3.Connection,
     artist_play_counts: dict[str, int],
     genre_play_records: list[tuple[list[str], list[str], int]] | None = None,
+    artist_display_names: dict[str, str] | None = None,
 ) -> list[GenreSlice]:
     # Defensively deduplicate mixed-case artist/tag rows so older DBs without
     # COLLATE NOCASE constraints cannot double-count an artist's genre weight.
     db_artist_tags: dict[str, dict[str, tuple[str, float]]] = defaultdict(dict)
+    db_artist_display: dict[str, str] = {}
     for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres ORDER BY id"):
-        artist_key = canonical_artist_key(g["artist"]) or (g["artist"] or "").strip().lower()
+        raw_artist = (g["artist"] or "").strip()
+        artist_key = canonical_artist_key(raw_artist) or raw_artist.lower()
         if not artist_key:
             continue
+        if raw_artist and artist_key not in db_artist_display:
+            db_artist_display[artist_key] = raw_artist
         tag = (g["tag"] or "").strip()
         if not tag:
+            continue
+        tag_key = tag.lower()
+        if tag_key in EXCLUDED_GENRE_TAGS:
             continue
         raw_weight = 1.0 if g["weight"] is None else float(g["weight"])
         if raw_weight <= 0:
             continue
-        tag_key = tag.lower()
         existing = db_artist_tags[artist_key].get(tag_key)
         if existing is None:
             db_artist_tags[artist_key][tag_key] = (tag, raw_weight)
@@ -542,6 +640,11 @@ def _genre_slices(
 
     genre_weights: dict[str, float] = defaultdict(float)
     genre_display: dict[str, str] = {}
+    genre_artist_weights: dict[str, dict[str, float]] = defaultdict(
+        lambda: defaultdict(float)
+    )
+    display_lookup = artist_display_names or {}
+
     for artist_key, plays in effective_artist_plays.items():
         if plays <= 0:
             continue
@@ -549,28 +652,42 @@ def _genre_slices(
         if not tag_map:
             continue
 
-        # Down-weight broad umbrella tags when the artist also has specific subgenres,
-        # while preserving full 1.0x weight for umbrella-only artists and keeping
-        # per-artist normalized genre mass equal to `plays`.
-        has_specific = any(
+        # Prefer explicit EDM subgenres over broad umbrellas ("House", "Pop", "Electronic",
+        # "Dance", "EDM", "Club", etc.) and non-EDM crossover tags, while preserving full
+        # 1.0x weight for artists who ONLY have broad tags (keeping per-artist total mass
+        # equal to `plays`).
+        has_edm_specific = any(
+            tag_key not in _UMBRELLA_GENRES_LOWER
+            and tag_key not in _CROSSOVER_GENRES_LOWER
+            for tag_key in tag_map
+        )
+        has_non_umbrella = any(
             tag_key not in _UMBRELLA_GENRES_LOWER for tag_key in tag_map
         )
         adjusted: dict[str, tuple[str, float]] = {}
         for tag_key, (display_tag, raw_weight) in tag_map.items():
-            eff_weight = (
-                raw_weight * UMBRELLA_GENRE_FACTOR
-                if (has_specific and tag_key in _UMBRELLA_GENRES_LOWER)
-                else raw_weight
-            )
-            adjusted[tag_key] = (display_tag, eff_weight)
+            if has_non_umbrella and tag_key in _UMBRELLA_GENRES_LOWER:
+                eff_weight = raw_weight * UMBRELLA_GENRE_FACTOR
+            elif has_edm_specific and tag_key in _CROSSOVER_GENRES_LOWER:
+                eff_weight = raw_weight * CROSSOVER_GENRE_FACTOR
+            else:
+                eff_weight = raw_weight
+            if eff_weight > 0:
+                adjusted[tag_key] = (display_tag, eff_weight)
 
         sum_weights = sum(weight for _, weight in adjusted.values())
         if sum_weights <= 0:
             continue
+        artist_label = (
+            display_lookup.get(artist_key)
+            or db_artist_display.get(artist_key)
+            or artist_key
+        )
         for tag_key, (display_tag, eff_weight) in adjusted.items():
             genre_display.setdefault(tag_key, display_tag)
-            normalized_weight = eff_weight / sum_weights
-            genre_weights[tag_key] += normalized_weight * plays
+            contrib = (eff_weight / sum_weights) * plays
+            genre_weights[tag_key] += contrib
+            genre_artist_weights[tag_key][artist_label] += contrib
 
     total_w = sum(genre_weights.values()) or 1.0
     ranked = sorted(
@@ -582,6 +699,13 @@ def _genre_slices(
             genre=genre_display[tag_key],
             weight=round(w, 2),
             share=round(w / total_w, 4),
+            top_artists=[
+                artist_name
+                for artist_name, _ in sorted(
+                    genre_artist_weights[tag_key].items(),
+                    key=lambda item: (-item[1], item[0].lower()),
+                )[:GENRE_TOP_ARTISTS_LIMIT]
+            ],
         )
         for tag_key, w in ranked
     ]
@@ -718,6 +842,7 @@ def _build_spotify_wrapped(
     year: int | None = None,
     *,
     include_featured: bool = False,
+    tz_name: str | None = None,
 ) -> WrappedResponse:
     year_where = "WHERE substr(l.listened_at, 1, 4) = ?" if year is not None else ""
     year_params: tuple[str, ...] = (str(year),) if year is not None else ()
@@ -811,11 +936,15 @@ def _build_spotify_wrapped(
         )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
-    top_songs, unique_songs = _build_grouped_top_songs(
+    all_grouped_songs, unique_songs = _build_grouped_top_songs(
         song_agg,
         is_all_mode=False,
         default_badge="spotify",
-        limit=TOP_LIST_LIMIT,
+        limit=None,
+    )
+    top_songs = all_grouped_songs[:TOP_LIST_LIMIT]
+    artist_top_songs = _build_artist_top_songs_map(
+        all_grouped_songs, include_featured=include_featured
     )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode="spotify")
 
@@ -830,24 +959,34 @@ def _build_spotify_wrapped(
         unique_songs=unique_songs,
     )
 
+    artist_display_names = {
+        k: _pick_best_display_name(data["display_counts"])
+        for k, data in artist_agg.items()
+    }
     top_artists = sorted(
         [
             TopArtist(
-                name=_pick_best_display_name(data["display_counts"]),
+                name=artist_display_names[artist_key],
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
                 sources=["spotify"],
+                top_songs=artist_top_songs.get(artist_key, []),
             )
-            for data in artist_agg.values()
+            for artist_key, data in artist_agg.items()
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
     )[:TOP_LIST_LIMIT]
 
     artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
-    top_genres = _genre_slices(conn, artist_names, genre_play_records)
+    top_genres = _genre_slices(
+        conn,
+        artist_names,
+        genre_play_records,
+        artist_display_names=artist_display_names,
+    )
     monthly_listening, listening_rhythm = build_listening_timeline(
-        spotify_listen_rows, wrapped_year
+        spotify_listen_rows, wrapped_year, tz_name=tz_name
     )
 
     return WrappedResponse(
@@ -869,9 +1008,15 @@ def build_wrapped(
     year: int | None = None,
     *,
     include_featured: bool = False,
+    tz_name: str | None = None,
 ) -> WrappedResponse:
     if mode == "spotify":
-        return _build_spotify_wrapped(conn, year=year, include_featured=include_featured)
+        return _build_spotify_wrapped(
+            conn,
+            year=year,
+            include_featured=include_featured,
+            tz_name=tz_name,
+        )
 
     is_all_mode = mode == "all"
     year_and = " AND substr(l.listened_at, 1, 4) = ? " if year is not None else ""
@@ -1089,10 +1234,14 @@ def build_wrapped(
             )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
-    top_songs, unique_songs = _build_grouped_top_songs(
+    all_grouped_songs, unique_songs = _build_grouped_top_songs(
         song_agg,
         is_all_mode=is_all_mode,
-        limit=TOP_LIST_LIMIT,
+        limit=None,
+    )
+    top_songs = all_grouped_songs[:TOP_LIST_LIMIT]
+    artist_top_songs = _build_artist_top_songs_map(
+        all_grouped_songs, include_featured=include_featured
     )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode=mode)
 
@@ -1130,6 +1279,7 @@ def build_wrapped(
     ]
 
     dj_agg: dict[str, dict] = {}
+    dj_sets: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
     festival_agg: dict[str, dict] = {}
     for r in conn.execute(
         f"""
@@ -1153,6 +1303,7 @@ def build_wrapped(
         set_djs: list[tuple[str, str]] = []
         listen_count = int(r["listen_count"])
         secs = int(r["total_seconds"] or 0)
+        set_title = (r["title"] or "").strip() or (r["event_name"] or "").strip()
         for raw_dj in _parse_djs(r["performing_djs_json"]):
             dj = clean_dj_name(raw_dj)
             if not dj or _is_placeholder_name(dj):
@@ -1162,6 +1313,8 @@ def build_wrapped(
                 continue
             seen_in_set.add(dj_key)
             set_djs.append((dj_key, dj))
+            if set_title:
+                dj_sets[dj_key].append((set_title, listen_count, secs))
             bucket = dj_agg.setdefault(
                 dj_key,
                 {
@@ -1184,6 +1337,7 @@ def build_wrapped(
                 {
                     "display_counts": defaultdict(int),
                     "set_ids": set(),
+                    "year_set_ids": defaultdict(set),
                     "listen_count": 0,
                     "total_seconds": 0,
                     "dj_display_counts": defaultdict(lambda: defaultdict(int)),
@@ -1192,6 +1346,9 @@ def build_wrapped(
             )
             fb["display_counts"][fest_name] += listen_count
             fb["set_ids"].add(r["video_id"])
+            event_year = extract_event_year(r["event_name"], r["title"])
+            if event_year is not None:
+                fb["year_set_ids"][str(event_year)].add(r["video_id"])
             fb["listen_count"] += listen_count
             fb["total_seconds"] += secs
             for dj_key, dj in set_djs:
@@ -1248,30 +1405,59 @@ def build_wrapped(
                         key=lambda item: (-item[1], item[0]),
                     )[:6]
                 ],
+                year_counts={
+                    yr: len(sids)
+                    for yr, sids in sorted(
+                        data["year_set_ids"].items(),
+                        key=lambda item: item[0],
+                        reverse=True,
+                    )
+                },
             )
             for data in festival_agg.values()
         ],
         key=lambda f: (-f.listen_count, -f.total_seconds, f.name.lower()),
     )[:TOP_LIST_LIMIT]
 
+    artist_display_names = {
+        k: _pick_best_display_name(data["display_counts"])
+        for k, data in artist_agg.items()
+    }
+    artist_top_sets = {
+        dj_key: [
+            ArtistHighlight(title=title, play_count=plays)
+            for title, plays, _ in sorted(
+                entries, key=lambda item: (-item[1], -item[2], item[0].lower())
+            )[:ARTIST_HIGHLIGHT_LIMIT]
+        ]
+        for dj_key, entries in dj_sets.items()
+    }
+
     top_artists = sorted(
         [
             TopArtist(
-                name=_pick_best_display_name(data["display_counts"]),
+                name=artist_display_names[artist_key],
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
                 sources=_ordered_sources(data["sources"]),
+                top_songs=artist_top_songs.get(artist_key, []),
+                top_sets=artist_top_sets.get(artist_key, []),
             )
-            for data in artist_agg.values()
+            for artist_key, data in artist_agg.items()
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
     )[:TOP_LIST_LIMIT]
 
     artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
-    top_genres = _genre_slices(conn, artist_names, genre_play_records)
+    top_genres = _genre_slices(
+        conn,
+        artist_names,
+        genre_play_records,
+        artist_display_names=artist_display_names,
+    )
     monthly_listening, listening_rhythm = build_listening_timeline(
-        timeline_rows, wrapped_year
+        timeline_rows, wrapped_year, tz_name=tz_name
     )
 
     return WrappedResponse(

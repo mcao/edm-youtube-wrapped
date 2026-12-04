@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone, tzinfo
 import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .models import ListeningRhythm, MonthlyListening
 
@@ -297,6 +298,35 @@ def normalize_festival_name(
     return _smart_title_case(candidate)
 
 
+_EVENT_YEAR_RE = re.compile(r"\b(199\d|20\d{2})\b")
+
+
+def extract_event_year(
+    raw_event: str | None, video_title: str | None = None
+) -> int | None:
+    """Extract a 4-digit festival/event year (1990-2099) from event_name or video title."""
+    for candidate in (raw_event, video_title):
+        if not candidate:
+            continue
+        match = _EVENT_YEAR_RE.search(candidate)
+        if match:
+            return int(match.group(1))
+    return None
+
+
+def _resolve_timezone(tz_name: str | None) -> tuple[tzinfo, str]:
+    """Resolve an optional IANA timezone name, falling back safely to UTC."""
+    if not tz_name:
+        return timezone.utc, "UTC"
+    cleaned = tz_name.strip()
+    if not cleaned or cleaned.upper() == "UTC":
+        return timezone.utc, "UTC"
+    try:
+        return ZoneInfo(cleaned), cleaned
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        return timezone.utc, "UTC"
+
+
 def _parse_listened_at(raw: Any) -> datetime | None:
     if raw is None:
         return None
@@ -335,9 +365,12 @@ def _period_for_hour(hour: int) -> str:
 
 
 def build_listening_timeline(
-    rows: Sequence[Mapping[str, Any]], year: int
+    rows: Sequence[Mapping[str, Any]],
+    year: int,
+    tz_name: str | None = None,
 ) -> tuple[list[MonthlyListening], ListeningRhythm | None]:
-    """Compute 12-month listening series and peak rhythm metrics for the given listens."""
+    """Compute 12-month listening series and peak rhythm metrics in the target timezone."""
+    target_tz, resolved_tz_name = _resolve_timezone(tz_name)
     month_seconds = [0] * 12
     month_counts = [0] * 12
     hour_seconds = [0] * 24
@@ -355,6 +388,10 @@ def build_listening_timeline(
         dt = _parse_listened_at(raw_ts)
         if dt is None:
             continue
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        dt = dt.astimezone(target_tz)
+
         secs = _row_seconds(row)
         valid_listens += 1
 
@@ -405,6 +442,7 @@ def build_listening_timeline(
         peak_period=_period_for_hour(peak_hour),
         peak_weekday=WEEKDAY_NAMES[peak_weekday_idx],
         active_days=len(active_dates),
+        timezone=resolved_tz_name,
     )
 
     return monthly, rhythm

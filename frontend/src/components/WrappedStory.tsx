@@ -349,35 +349,48 @@ export function WrappedStory({
               ) : (
                 <RankList
                   initialLimit={5}
-                  items={data.top_festivals.map((fest, i) => ({
-                    key: fest.name,
-                    rank: i + 1,
-                    primary: fest.name,
-                    secondary: (
-                      <>
-                        <Chip tone="ember">
-                          {fest.set_count} set{fest.set_count === 1 ? '' : 's'}
-                        </Chip>
-                        {fest.djs.map((dj, idx) => (
-                          <Chip key={`${fest.name}-${dj}-${idx}`} tone="acid">
-                            {dj}
+                  items={data.top_festivals.map((fest, i) => {
+                    const yearEntries = Object.entries(fest.year_counts ?? {}).sort(([a], [b]) =>
+                      b.localeCompare(a),
+                    )
+                    const festDisplayName =
+                      yearEntries.length === 1 ? `${fest.name} ${yearEntries[0][0]}` : fest.name
+                    return {
+                      key: fest.name,
+                      rank: i + 1,
+                      primary: festDisplayName,
+                      secondary: (
+                        <>
+                          <Chip tone="ember">
+                            {fest.set_count} set{fest.set_count === 1 ? '' : 's'}
                           </Chip>
-                        ))}
-                      </>
-                    ),
-                    meta: (
-                      <div className="space-y-0.5">
-                        <div className="font-medium text-paper">
-                          {formatListens(fest.listen_count)}
-                        </div>
-                        {fest.total_seconds > 0 && (
-                          <div className="text-xs text-fog">
-                            {formatDuration(fest.total_seconds)}
+                          {yearEntries.length > 1 &&
+                            yearEntries.slice(0, 5).map(([yr, count]) => (
+                              <Chip key={`${fest.name}-yr-${yr}`} tone="teal">
+                                {yr}: {count}
+                              </Chip>
+                            ))}
+                          {fest.djs.map((dj, idx) => (
+                            <Chip key={`${fest.name}-${dj}-${idx}`} tone="acid">
+                              {dj}
+                            </Chip>
+                          ))}
+                        </>
+                      ),
+                      meta: (
+                        <div className="space-y-0.5">
+                          <div className="font-medium text-paper">
+                            {formatListens(fest.listen_count)}
                           </div>
-                        )}
-                      </div>
-                    ),
-                  }))}
+                          {fest.total_seconds > 0 && (
+                            <div className="text-xs text-fog">
+                              {formatDuration(fest.total_seconds)}
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    }
+                  })}
                 />
               )}
             </StorySection>

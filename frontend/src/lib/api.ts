@@ -86,6 +86,7 @@ export async function fetchWrapped(
   signal?: AbortSignal,
   year?: number,
   includeFeatured = false,
+  tz?: string,
 ): Promise<WrappedResponse> {
   const params = new URLSearchParams({ mode })
   if (year !== undefined) {
@@ -93,6 +94,9 @@ export async function fetchWrapped(
   }
   if (includeFeatured) {
     params.set('include_featured', 'true')
+  }
+  if (tz && tz.toUpperCase() !== 'UTC') {
+    params.set('tz', tz)
   }
   return requestJson<WrappedResponse>(
     `/api/wrapped?${params.toString()}`,

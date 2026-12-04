@@ -1,15 +1,16 @@
 import {
   badgeLabel,
+  cleanSetTitle,
   formatCompactHours,
   formatCount,
   formatDuration,
+  formatHour,
   formatHours,
   formatListens,
   formatMonthName,
   formatPlays,
   formatRemixLabel,
   formatSourceSummary,
-  formatUtcHour,
   modeLabel,
   resolveWrappedYear,
 } from './format'
@@ -27,6 +28,18 @@ export type StorySlideKind =
   | 'genres'
   | 'recap'
 
+export interface StorySlideRank {
+  rank: number
+  primary: string
+  secondary?: string
+  subtext?: string
+}
+
+export interface StorySlideSection {
+  heading: string
+  items: { primary: string; secondary?: string }[]
+}
+
 export interface StorySlide {
   id: string
   kind: StorySlideKind
@@ -35,7 +48,8 @@ export interface StorySlide {
   accent?: string
   lines?: string[]
   stats?: { label: string; value: string }[]
-  ranks?: { rank: number; primary: string; secondary?: string }[]
+  ranks?: StorySlideRank[]
+  sections?: StorySlideSection[]
   footnote?: string
 }
 
@@ -99,11 +113,11 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       rhythmLines.push(`Peak month · ${formatCompactHours(rhythm.peak_month_hours)}`)
     }
     if (rhythm.peak_period && rhythm.peak_hour !== null) {
-      rhythmLines.push(`${rhythm.peak_period} · ${formatUtcHour(rhythm.peak_hour)}`)
+      rhythmLines.push(`${rhythm.peak_period} · ${formatHour(rhythm.peak_hour, rhythm.timezone)}`)
     } else if (rhythm.peak_period) {
       rhythmLines.push(rhythm.peak_period)
     } else if (rhythm.peak_hour !== null) {
-      rhythmLines.push(`Peak hour · ${formatUtcHour(rhythm.peak_hour)}`)
+      rhythmLines.push(`Peak hour · ${formatHour(rhythm.peak_hour, rhythm.timezone)}`)
     }
 
     const rhythmStats: { label: string; value: string }[] = []
@@ -129,17 +143,18 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
 
   const topSet = data.top_sets[0]
   if (topSet) {
+    const fullSetTitle = cleanSetTitle(topSet.title || topSet.event_name || '')
+    const setLines: string[] = [formatPlays(topSet.listen_count)]
+    if (topSet.total_seconds > 0) {
+      setLines.push(`${formatDuration(topSet.total_seconds)} listened`)
+    }
     slides.push({
       id: 'top-set',
       kind: 'top_set',
       eyebrow: 'Stage lights',
       title: 'Your #1 set',
-      accent: topSet.event_name || topSet.title,
-      lines: [
-        topSet.performing_djs.length ? topSet.performing_djs.join(' · ') : 'Unknown DJ',
-        formatPlays(topSet.listen_count),
-      ],
-      footnote: topSet.event_name && topSet.event_name !== topSet.title ? topSet.title : undefined,
+      accent: fullSetTitle,
+      lines: setLines,
     })
   }
 
@@ -159,12 +174,24 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
   }
 
   if (topFestival) {
+    const yearEntries = Object.entries(topFestival.year_counts ?? {}).sort(([a], [b]) =>
+      b.localeCompare(a),
+    )
+    const festivalAccent =
+      yearEntries.length === 1 ? `${topFestival.name} ${yearEntries[0][0]}` : topFestival.name
     const festivalLines: string[] = [
       `${topFestival.set_count} set${topFestival.set_count === 1 ? '' : 's'}`,
       topFestival.total_seconds > 0
         ? `${formatListens(topFestival.listen_count)} · ${formatDuration(topFestival.total_seconds)}`
         : formatListens(topFestival.listen_count),
     ]
+    if (yearEntries.length > 1) {
+      const breakdown = yearEntries
+        .slice(0, 5)
+        .map(([yr, count]) => `${yr} (${count})`)
+        .join(' · ')
+      festivalLines.push(`Years · ${breakdown}`)
+    }
     if (topFestival.djs.length > 0) {
       festivalLines.push(topFestival.djs.slice(0, 3).join(' · '))
     }
@@ -174,7 +201,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       kind: 'top_festival',
       eyebrow: 'Circuit',
       title: 'Top festival',
-      accent: topFestival.name,
+      accent: festivalAccent,
       lines: festivalLines,
     })
   }
@@ -185,6 +212,35 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     if (mode === 'all' && topArtist.sources.length > 0) {
       artistLines.unshift(formatSourceSummary(topArtist.sources))
     }
+    const artistSections: StorySlideSection[] = []
+    if (topArtist.top_songs && topArtist.top_songs.length > 0) {
+      artistSections.push({
+        heading: 'Top songs',
+        items: topArtist.top_songs.slice(0, 3).map((song) => ({
+          primary: song.title,
+          secondary: `${song.play_count}×`,
+        })),
+      })
+    }
+    if (!isSpotify && topArtist.top_sets && topArtist.top_sets.length > 0) {
+      const escapedArtist = topArtist.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const leadingArtistPrefixRe = new RegExp(
+        `^${escapedArtist}(?:\\s+live)?\\s*(?:@|at|\\||[-–—])\\s*`,
+        'i',
+      )
+      artistSections.push({
+        heading: 'Top sets',
+        items: topArtist.top_sets.slice(0, 3).map((set) => {
+          const cleaned = cleanSetTitle(set.title)
+          const concise = cleaned.replace(leadingArtistPrefixRe, '').trim()
+          return {
+            primary: concise || cleaned,
+            secondary: `${set.play_count}×`,
+          }
+        }),
+      })
+    }
+
     slides.push({
       id: 'top-artist',
       kind: 'top_artist',
@@ -192,6 +248,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       title: 'Top artist',
       accent: topArtist.name,
       lines: artistLines,
+      sections: artistSections.length > 0 ? artistSections : undefined,
     })
   }
 
@@ -223,6 +280,10 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
         rank: i + 1,
         primary: g.genre,
         secondary: `${Math.round(g.share * 1000) / 10}%`,
+        subtext:
+          g.top_artists && g.top_artists.length > 0
+            ? g.top_artists.slice(0, 3).join(' · ')
+            : undefined,
       })),
     })
   }

@@ -15,6 +15,7 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
   const data = genres.map((g) => ({
     genre: g.genre,
     share: Math.round(g.share * 1000) / 10,
+    top_artists: g.top_artists ?? [],
   }))
 
   if (!data.length) {
@@ -34,9 +35,10 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
       : `Genre distribution bar chart across ${data.length} genres, led by ${topSummary}.`
 
   const chartHeight = Math.max(220, data.length * 40)
+  const subgenresWithArtists = data.filter((d) => d.top_artists.length > 0).slice(0, 6)
 
   return (
-    <div>
+    <div className="space-y-6">
       <div
         role="img"
         aria-label={chartLabel}
@@ -78,7 +80,13 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
                   borderRadius: 12,
                   color: '#f2efe6',
                 }}
-                formatter={(value) => [`${value ?? 0}%`, 'Share']}
+                formatter={(value, _name, item) => {
+                  const row = item?.payload as { top_artists?: string[] } | undefined
+                  const artists = row?.top_artists?.length
+                    ? ` · ${row.top_artists.slice(0, 3).join(', ')}`
+                    : ''
+                  return [`${value ?? 0}%${artists}`, 'Share']
+                }}
               />
               <Bar
                 dataKey="share"
@@ -92,12 +100,32 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
         </div>
       </div>
 
+      {subgenresWithArtists.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {subgenresWithArtists.map((row) => (
+            <div
+              key={row.genre}
+              className="rounded-xl border border-white/10 bg-white/[0.025] px-4 py-3"
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="truncate font-display text-sm font-bold text-paper">{row.genre}</p>
+                <span className="shrink-0 text-xs font-semibold text-acid">{row.share}%</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-fog">
+                {row.top_artists.join(' · ')}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
       <table className="sr-only">
         <caption>Top genres by listening share</caption>
         <thead>
           <tr>
             <th scope="col">Genre</th>
             <th scope="col">Share</th>
+            <th scope="col">Top artists</th>
           </tr>
         </thead>
         <tbody>
@@ -105,6 +133,7 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
             <tr key={row.genre}>
               <th scope="row">{row.genre}</th>
               <td>{row.share}%</td>
+              <td>{row.top_artists.join(', ')}</td>
             </tr>
           ))}
         </tbody>

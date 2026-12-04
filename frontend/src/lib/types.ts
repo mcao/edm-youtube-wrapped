@@ -31,11 +31,18 @@ export interface TopDJ {
   total_seconds: number
 }
 
+export interface ArtistHighlight {
+  title: string
+  play_count: number
+}
+
 export interface TopArtist {
   name: string
   play_count: number
   total_seconds: number
   sources: string[]
+  top_songs?: ArtistHighlight[]
+  top_sets?: ArtistHighlight[]
 }
 
 export interface SongVersion {
@@ -67,6 +74,7 @@ export interface GenreSlice {
   genre: string
   weight: number
   share: number
+  top_artists?: string[]
 }
 
 export interface TopFestival {
@@ -75,6 +83,7 @@ export interface TopFestival {
   listen_count: number
   total_seconds: number
   djs: string[]
+  year_counts?: Record<string, number>
 }
 
 export interface MonthlyListening {
@@ -91,6 +100,7 @@ export interface ListeningRhythm {
   peak_period: string | null // "Late Night" | "Morning" | "Afternoon" | "Evening" | "Night Owl"
   peak_weekday: string | null // "Monday" .. "Sunday"
   active_days: number
+  timezone?: string
 }
 
 export interface WrappedResponse {

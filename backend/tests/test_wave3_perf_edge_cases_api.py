@@ -432,15 +432,15 @@ def test_m2_index_cascade_and_case_insensitive_genre_dedup(tmp_path: Path) -> No
         lconn.execute(
             "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('V1', 0, 'Fred again..', 'Delilah')"
         )
-        # Duplicate mixed-case rows for House should NOT turn House into 2.0 vs UK Garage 1.0
-        lconn.execute("INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Fred Again..', '', 'House', 1.0)")
-        lconn.execute("INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Fred again..', '', 'House', 1.0)")
+        # Duplicate mixed-case rows for Deep House should NOT turn Deep House into 2.0 vs UK Garage 1.0
+        lconn.execute("INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Fred Again..', '', 'Deep House', 1.0)")
+        lconn.execute("INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Fred again..', '', 'Deep House', 1.0)")
         lconn.execute("INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Fred Again..', '', 'UK Garage', 1.0)")
         lconn.commit()
 
         wrapped = build_wrapped(lconn, "live_sets")
         by_genre = {g.genre: g for g in wrapped.top_genres}
-        assert by_genre["House"].share == pytest.approx(0.5)
+        assert by_genre["Deep House"].share == pytest.approx(0.5)
         assert by_genre["UK Garage"].share == pytest.approx(0.5)
         # Default year fallback when meta has no wrapped_year
         assert wrapped.summary.year == 2026
