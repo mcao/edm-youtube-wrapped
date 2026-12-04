@@ -59,7 +59,7 @@ def health() -> dict:
 def wrapped(
     mode: Mode = Query(
         default="live_sets",
-        description="live_sets = YouTube Live Sets Only; combined = Live Sets + YT Music",
+        description="live_sets = YouTube Live Sets Only; combined = Live Sets + Songs (yt_music)",
     ),
 ) -> WrappedResponse:
     path = db_path()

@@ -22,7 +22,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
         subtitle={
           mode === 'live_sets'
             ? 'Live sets only — the long-form nights that defined 2026.'
-            : 'Live sets plus YouTube Music — full listening picture.'
+            : 'Live sets plus song-like YouTube plays — full listening picture.'
         }
       >
         <div className="grid gap-8 sm:grid-cols-2">
@@ -104,7 +104,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
         title="Top 10 artists"
         subtitle={
           mode === 'combined'
-            ? 'From set tracklists and YouTube Music plays.'
+            ? 'From set tracklists and song-like YouTube plays.'
             : 'Pulled from the tracklists inside your live sets.'
         }
       >
@@ -115,7 +115,7 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
             primary: artist.name,
             secondary: artist.sources.map((s) => (
               <Chip key={s} tone={s === 'yt_music' ? 'teal' : 'acid'}>
-                {s === 'yt_music' ? 'YT Music' : 'Live sets'}
+                {s === 'yt_music' ? 'Song' : 'Live sets'}
               </Chip>
             )),
             meta: formatPlays(artist.play_count),

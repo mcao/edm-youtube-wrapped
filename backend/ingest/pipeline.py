@@ -105,6 +105,7 @@ def run_ingest(
                         "title": meta.get("title") or vid,
                         "description": "",
                         "channel_title": "Unknown",
+                        "category_id": None,
                         "duration_seconds": 180,
                         "thumbnail_url": None,
                     }
@@ -134,23 +135,31 @@ def run_ingest(
             title = data.get("title") or meta.get("title") or vid
             description = data.get("description") or ""
             duration = data.get("duration_seconds")
+            channel_title = data.get("channel_title")
+            category_id = data.get("category_id")
+            if category_id is not None:
+                category_id = str(category_id)
             classification = classify_video(
                 duration_seconds=duration,
                 title=title,
                 description=description,
                 header=meta.get("header"),
                 title_url=meta.get("title_url"),
+                category_id=category_id,
+                channel_title=channel_title,
             )
             conn.execute(
                 """
                 INSERT INTO videos (
-                    video_id, title, description, channel_title, duration_seconds,
-                    thumbnail_url, classification, youtube_fetched, enriched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    video_id, title, description, channel_title, category_id,
+                    duration_seconds, thumbnail_url, classification,
+                    youtube_fetched, enriched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     title=excluded.title,
                     description=excluded.description,
                     channel_title=excluded.channel_title,
+                    category_id=excluded.category_id,
                     duration_seconds=excluded.duration_seconds,
                     thumbnail_url=excluded.thumbnail_url,
                     classification=excluded.classification,
@@ -161,7 +170,8 @@ def run_ingest(
                     vid,
                     title,
                     description,
-                    data.get("channel_title"),
+                    channel_title,
+                    category_id,
                     duration,
                     data.get("thumbnail_url"),
                     classification,
@@ -182,28 +192,36 @@ def run_ingest(
                 "title": meta.get("title") or vid,
                 "description": "",
                 "channel_title": "Unknown",
+                "category_id": None,
                 "duration_seconds": 180,
                 "thumbnail_url": None,
             }
+            category_id = stub.get("category_id")
+            if category_id is not None:
+                category_id = str(category_id)
             classification = classify_video(
                 duration_seconds=stub.get("duration_seconds"),
                 title=stub.get("title") or vid,
                 description=stub.get("description") or "",
                 header=meta.get("header"),
                 title_url=meta.get("title_url"),
+                category_id=category_id,
+                channel_title=stub.get("channel_title"),
             )
             conn.execute(
                 """
                 INSERT INTO videos (
-                    video_id, title, description, channel_title, duration_seconds,
-                    thumbnail_url, classification, youtube_fetched, enriched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+                    video_id, title, description, channel_title, category_id,
+                    duration_seconds, thumbnail_url, classification,
+                    youtube_fetched, enriched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 """,
                 (
                     vid,
                     stub.get("title") or vid,
                     stub.get("description") or "",
                     stub.get("channel_title"),
+                    category_id,
                     stub.get("duration_seconds"),
                     stub.get("thumbnail_url"),
                     classification,
@@ -320,7 +338,7 @@ def run_ingest(
                 )
             stats["live_sets_parsed"] += 1
 
-        # YT Music: treat as single-track rows for artist/song charts
+        # Song-like (yt_music): treat as single-track rows for artist/song charts
         yt_rows = conn.execute(
             """
             SELECT video_id, title, channel_title FROM videos

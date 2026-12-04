@@ -58,10 +58,12 @@ def fetch_videos(
                     or (thumbs.get("medium") or {}).get("url")
                     or (thumbs.get("default") or {}).get("url")
                 )
+                category_id = snippet.get("categoryId")
                 results[item["id"]] = {
                     "title": snippet.get("title") or "",
                     "description": snippet.get("description") or "",
                     "channel_title": snippet.get("channelTitle") or "",
+                    "category_id": str(category_id) if category_id is not None else None,
                     "duration_seconds": parse_iso_duration(content.get("duration")),
                     "thumbnail_url": thumb,
                 }

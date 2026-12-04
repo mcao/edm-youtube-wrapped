@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS videos (
     title TEXT NOT NULL,
     description TEXT,
     channel_title TEXT,
+    category_id TEXT,
     duration_seconds INTEGER,
     thumbnail_url TEXT,
     classification TEXT NOT NULL CHECK (classification IN ('live_set', 'yt_music', 'other')),
@@ -98,8 +99,16 @@ CREATE TABLE IF NOT EXISTS meta (
 """
 
 
+def _migrate_videos(conn: sqlite3.Connection) -> None:
+    """Additive migrations for existing wrapped.db files."""
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(videos)")}
+    if cols and "category_id" not in cols:
+        conn.execute("ALTER TABLE videos ADD COLUMN category_id TEXT")
+
+
 def init_db(path: Path | None = None) -> Path:
     target = path or db_path()
     with get_connection(target) as conn:
         conn.executescript(SCHEMA_SQL)
+        _migrate_videos(conn)
     return target

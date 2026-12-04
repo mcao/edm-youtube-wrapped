@@ -3,7 +3,7 @@ import type { Mode } from '../lib/types'
 
 const OPTIONS: { id: Mode; label: string }[] = [
   { id: 'live_sets', label: 'YouTube Live Sets Only' },
-  { id: 'combined', label: 'Live Sets + YT Music' },
+  { id: 'combined', label: 'Live Sets + Songs' },
 ]
 
 export function ModeToggle({
