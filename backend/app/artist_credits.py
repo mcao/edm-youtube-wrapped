@@ -281,3 +281,48 @@ def split_artist_credits(raw: str | None) -> list[str]:
         results.append(restored)
 
     return results
+
+
+_PLACEHOLDER_RE = re.compile(
+    r"^(?:id(?:\s*[-–—/]\s*id)*|unknown(?:\s+artist)?|tbd|n/a|unreleased)$",
+    re.IGNORECASE,
+)
+_NON_ALNUM_EDGE_RE = re.compile(r"^[^\w]+|[^\w]+$", re.UNICODE)
+
+
+def is_placeholder_name(name: str | None) -> bool:
+    """Return True for placeholder artist/track names like ID, ID-ID, Unknown, TBD."""
+    raw = re.sub(r"\s+", " ", (name or "").strip())
+    if not raw:
+        return True
+    if _PLACEHOLDER_RE.match(raw):
+        return True
+    trimmed = _NON_ALNUM_EDGE_RE.sub("", raw).strip()
+    if not trimmed:
+        return False
+    return bool(_PLACEHOLDER_RE.match(trimmed))
+
+
+def collect_genre_lookup_artists(
+    raw_artists: list[str] | tuple[str, ...],
+    skip_keys: set[str],
+) -> list[str]:
+    """Expand raw track artist strings into unique non-placeholder solo/duo artists.
+
+    Splitting collaboration credits before MusicBrainz/Gemini genre lookups avoids
+    wasting API calls on every ``"A & B ft. C"`` combination when ``A``, ``B``,
+    and ``C`` are already cached (or can be queried cleanly as individual artists).
+    """
+    pending: list[str] = []
+    seen_keys: set[str] = set()
+    for raw in raw_artists:
+        for credit in split_artist_credits(raw):
+            if is_placeholder_name(credit):
+                continue
+            key = credit.strip().lower()
+            if not key or key in skip_keys or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            pending.append(credit)
+    return pending
+

@@ -760,3 +760,86 @@ def test_api_wrapped_returns_festivals_monthly_and_rhythm_contract(
                 assert fest["set_count"] >= 1
                 assert fest["listen_count"] >= 1
                 assert isinstance(fest["djs"], list)
+
+
+def test_collect_genre_lookup_artists_splits_collabs_protects_duos_and_skips_placeholders() -> None:
+    from app.artist_credits import collect_genre_lookup_artists
+
+    raw = [
+        "Martin Garrix & DubVision ft. Shaun Farrugia",
+        "Martin Garrix & Matisse & Sadko",
+        "Chase & Status ft. Bou",
+        "ID",
+        "ID-ID",
+        "Unknown",
+        "TBD",
+        "dubvision",  # case-variant duplicate
+    ]
+    skip = {"martin garrix"}
+    pending = collect_genre_lookup_artists(raw, skip)
+    assert pending == ["DubVision", "Shaun Farrugia", "Matisse & Sadko", "Chase & Status", "Bou"]
+
+
+def test_pipeline_phase3_splits_collab_artists_and_skips_placeholders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db import get_connection, init_db
+    import ingest.pipeline as pipeline_mod
+
+    db = tmp_path / "split_genres.db"
+    init_db(db)
+    with get_connection(db) as conn:
+        conn.execute(
+            """
+            INSERT INTO videos (
+                video_id, title, description, channel_title, category_id,
+                duration_seconds, thumbnail_url, classification,
+                youtube_fetched, gemini_fetched, enriched_at
+            ) VALUES (
+                'SetSplit01', 'Martin Garrix Live @ Red Rocks 2025', '', 'Martin Garrix', '10',
+                3600, NULL, 'live_set', 1, 1, '2026-06-01T00:00:00+00:00'
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
+            VALUES
+                ('SetSplit01', 0, 'Martin Garrix & DubVision ft. Shaun Farrugia', 'Wherever You Are', NULL),
+                ('SetSplit01', 240, 'Martin Garrix & Matisse & Sadko', 'Good Morning', NULL),
+                ('SetSplit01', 480, 'ID', 'ID', NULL),
+                ('SetSplit01', 600, 'Unknown', 'Intro', NULL)
+            """
+        )
+        # Martin Garrix is already cached in genres
+        conn.execute(
+            "INSERT INTO genres (artist, track_title, tag, weight) VALUES ('Martin Garrix', '', 'Progressive House', 1.0)"
+        )
+
+    looked_up: list[str] = []
+
+    def fake_fetch_artist_tags(
+        artist: str,
+        *,
+        status: dict[str, bool] | None = None,
+        **kwargs: object,
+    ) -> list[tuple[str, float]]:
+        looked_up.append(artist)
+        if status is not None:
+            status["ok"] = True
+        return [("Progressive House", 0.9)]
+
+    history = tmp_path / "watch-history.json"
+    history.write_text("[]", encoding="utf-8")
+
+    monkeypatch.setenv("YOUTUBE_API_KEY", "yt-key")
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-key")
+    monkeypatch.setattr(pipeline_mod, "create_genai_client", lambda key: object())
+    monkeypatch.setattr(pipeline_mod, "fetch_artist_tags", fake_fetch_artist_tags)
+
+    pipeline_mod.run_ingest(
+        input_path=history, db_path=db, year=2026, reclassify=False, reparse_sets=False
+    )
+
+    assert looked_up == ["DubVision", "Shaun Farrugia", "Matisse & Sadko"]
+
