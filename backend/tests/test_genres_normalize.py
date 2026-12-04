@@ -30,12 +30,43 @@ def test_normalize_tag_skips_noise_and_empty():
     assert normalize_tag("favorites") is None
 
 
-def test_normalize_tag_soft_match_substring():
-    # Soft match: first alias key contained in the cleaned tag wins (insertion order).
+def test_normalize_tag_no_dead_mixed_case_alias_keys():
+    assert "dnB" not in GENRE_ALIASES
+    assert all(k == k.lower() for k in GENRE_ALIASES)
+    assert normalize_tag("DnB") == "Drum & Bass"
+
+
+def test_normalize_tag_soft_match_longest_key_and_word_boundaries():
+    # Longest matching alias key wins over shorter prefixes/substrings.
     assert normalize_tag("riddim mix pack") == "Riddim"
     assert normalize_tag("phonk night") == "Phonk"
-    # Shorter keys can win when they appear earlier in GENRE_ALIASES
-    assert normalize_tag("deep house music") == "House"
+    assert normalize_tag("deep house music") == "Deep House"
+    assert normalize_tag("tech house vibes") == "Tech House"
+    assert normalize_tag("melodic techno session") == "Melodic Techno"
+    assert normalize_tag("liquid drum & bass") == "Drum & Bass"
+    assert normalize_tag("contemporary r&b") == "R&B"
+    assert normalize_tag("east coast hip-hop") == "Hip-Hop"
+    # Word boundaries prevent substring false positives ("pop", "rap", "wave", "bass")
+    assert normalize_tag("popular") != "Pop"
+    assert normalize_tag("scraping") != "Hip-Hop"
+    assert normalize_tag("microwave") != "Wave"
+    assert normalize_tag("ambassador") != "Bass"
+
+
+def test_normalize_tag_rejects_nationality_role_and_meta_tags():
+    for non_genre in (
+        "american",
+        "British",
+        "dutch",
+        "swedish",
+        "dj",
+        "producer",
+        "male vocalists",
+        "female vocalists",
+        "seen live",
+        "berlin",
+    ):
+        assert normalize_tag(non_genre) is None, f"Expected None for {non_genre!r}"
 
 
 def test_normalize_tag_title_cases_short_unknown_alpha():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,8 @@ from ingest.gemini import parse_live_set
 from ingest.genres import fetch_artist_tags, normalize_tags
 from ingest.parse_history import load_watch_history
 from ingest.youtube import fetch_top_comments, fetch_videos, pick_timestamp_source
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_INPUT = REPO_ROOT / "data" / "watch-history.json"
@@ -64,7 +67,11 @@ def run_ingest(
     gemini_key = os.getenv("GEMINI_API_KEY") or ""
     offline = offline or use_fixture or not youtube_key
 
-    enrichment = load_enrichment_fixture() if (offline or use_fixture) else {"videos": {}, "comments": {}, "genres": {}}
+    enrichment = (
+        load_enrichment_fixture()
+        if (offline or use_fixture)
+        else {"videos": {}, "comments": {}, "genres": {}}
+    )
     fixture_videos: dict[str, Any] = enrichment.get("videos") or {}
     fixture_comments: dict[str, list[str]] = enrichment.get("comments") or {}
     fixture_genres: dict[str, list[dict[str, Any]]] = enrichment.get("genres") or {}
@@ -82,7 +89,7 @@ def run_ingest(
 
     target = init_db(db_path)
 
-    # Which videos already have YouTube enrichment?
+    # Which videos already have verified live YouTube enrichment?
     with get_connection(target) as conn:
         already = {
             row["video_id"]
@@ -93,6 +100,7 @@ def run_ingest(
 
     need_fetch = [vid for vid in unique_ids if vid not in already]
     fetched: dict[str, dict[str, Any]] = {}
+    fetched_from_youtube: set[str] = set()
 
     if need_fetch:
         if offline:
@@ -110,8 +118,10 @@ def run_ingest(
                         "thumbnail_url": None,
                     }
         else:
-            fetched = fetch_videos(need_fetch, youtube_key)
-            # Fill gaps from fixture if any IDs missing from API
+            api_fetched = fetch_videos(need_fetch, youtube_key)
+            fetched_from_youtube = set(api_fetched.keys())
+            fetched.update(api_fetched)
+            # Fill gaps from fixture if any IDs missing from API (leave youtube_fetched=0)
             for vid in need_fetch:
                 if vid not in fetched and vid in fixture_videos:
                     fetched[vid] = fixture_videos[vid]
@@ -128,8 +138,9 @@ def run_ingest(
         "db": str(target),
     }
 
+    # Phase 1: Commit videos, stubs, listens, and yt_music single-track rows
+    # BEFORE any slow per-set or per-artist network I/O.
     with get_connection(target) as conn:
-        # Upsert videos + classification
         for vid, data in fetched.items():
             meta = history_meta.get(vid, {})
             title = data.get("title") or meta.get("title") or vid
@@ -148,13 +159,14 @@ def run_ingest(
                 category_id=category_id,
                 channel_title=channel_title,
             )
+            yt_fetched_flag = 1 if vid in fetched_from_youtube else 0
             conn.execute(
                 """
                 INSERT INTO videos (
                     video_id, title, description, channel_title, category_id,
                     duration_seconds, thumbnail_url, classification,
                     youtube_fetched, enriched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     title=excluded.title,
                     description=excluded.description,
@@ -163,7 +175,7 @@ def run_ingest(
                     duration_seconds=excluded.duration_seconds,
                     thumbnail_url=excluded.thumbnail_url,
                     classification=excluded.classification,
-                    youtube_fetched=1,
+                    youtube_fetched=MAX(videos.youtube_fetched, excluded.youtube_fetched),
                     enriched_at=excluded.enriched_at
                 """,
                 (
@@ -175,12 +187,15 @@ def run_ingest(
                     duration,
                     data.get("thumbnail_url"),
                     classification,
+                    yt_fetched_flag,
                     _now(),
                 ),
             )
-            stats["youtube_fetched"] += 1
+            if yt_fetched_flag:
+                stats["youtube_fetched"] += 1
 
-        # Ensure stub rows exist for listens even if previously fetched
+        # Ensure stub rows exist for listens even if missing from API/fixtures
+        # (stubs stay youtube_fetched = 0 so a later online run fetches real metadata).
         for vid in unique_ids:
             row = conn.execute(
                 "SELECT video_id FROM videos WHERE video_id = ?", (vid,)
@@ -214,7 +229,7 @@ def run_ingest(
                     video_id, title, description, channel_title, category_id,
                     duration_seconds, thumbnail_url, classification,
                     youtube_fetched, enriched_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     vid,
@@ -256,88 +271,6 @@ def run_ingest(
             )
             stats["listens_upserted"] += 1
 
-        # Live set Gemini parse (skip if already gemini_fetched)
-        live_rows = conn.execute(
-            """
-            SELECT video_id, title, description, gemini_fetched
-            FROM videos WHERE classification = 'live_set'
-            """
-        ).fetchall()
-
-        for row in live_rows:
-            if row["gemini_fetched"]:
-                continue
-            vid = row["video_id"]
-            comments: list[str] = []
-            if offline:
-                comments = fixture_comments.get(vid) or []
-            else:
-                cached = conn.execute(
-                    "SELECT comments_json FROM comments_cache WHERE video_id = ?",
-                    (vid,),
-                ).fetchone()
-                if cached:
-                    comments = json.loads(cached["comments_json"])
-                else:
-                    comments = fetch_top_comments(vid, youtube_key)
-                    conn.execute(
-                        """
-                        INSERT INTO comments_cache (video_id, comments_json, fetched_at)
-                        VALUES (?, ?, ?)
-                        ON CONFLICT(video_id) DO UPDATE SET
-                            comments_json=excluded.comments_json,
-                            fetched_at=excluded.fetched_at
-                        """,
-                        (vid, json.dumps(comments), _now()),
-                    )
-
-            # Prefer fixture-provided structured parse if present
-            fixture_parse = (fixture_videos.get(vid) or {}).get("live_set_parse")
-            if fixture_parse:
-                parsed = fixture_parse
-            else:
-                ts_source = pick_timestamp_source(row["description"] or "", comments)
-                parsed = parse_live_set(
-                    title=row["title"] or "",
-                    description=row["description"] or "",
-                    timestamp_text=ts_source,
-                    api_key=None if offline else (gemini_key or None),
-                )
-
-            conn.execute(
-                """
-                UPDATE videos SET
-                    performing_djs_json = ?,
-                    event_name = ?,
-                    gemini_fetched = 1,
-                    enriched_at = ?
-                WHERE video_id = ?
-                """,
-                (
-                    json.dumps(parsed.get("performing_djs") or []),
-                    parsed.get("event_name") or row["title"],
-                    _now(),
-                    vid,
-                ),
-            )
-            for track in parsed.get("tracks") or []:
-                conn.execute(
-                    """
-                    INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(video_id, start_seconds, artist, title) DO UPDATE SET
-                        remix_artist=excluded.remix_artist
-                    """,
-                    (
-                        vid,
-                        int(track.get("start_seconds") or 0),
-                        (track.get("artist") or "Unknown").strip(),
-                        (track.get("title") or "Unknown").strip(),
-                        track.get("remix_artist"),
-                    ),
-                )
-            stats["live_sets_parsed"] += 1
-
         # Song-like (yt_music): treat as single-track rows for artist/song charts
         yt_rows = conn.execute(
             """
@@ -362,30 +295,140 @@ def run_ingest(
                 (row["video_id"], artist, title),
             )
 
-        # Genres: MusicBrainz → Gemini allowlist → fixture (skip if SQLite already has artist)
-        artists = {
-            r["artist"]
-            for r in conn.execute("SELECT DISTINCT artist FROM tracks")
-            if r["artist"]
-        }
-        for artist in sorted(artists):
-            existing = conn.execute(
-                "SELECT 1 FROM genres WHERE artist = ? LIMIT 1", (artist,)
-            ).fetchone()
-            if existing:
-                continue
+        live_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT video_id, title, description, gemini_fetched
+                FROM videos
+                WHERE classification = 'live_set' AND gemini_fetched = 0
+                ORDER BY video_id
+                """
+            ).fetchall()
+        ]
 
-            tags: list[tuple[str, float]] = []
-            if offline:
-                raw = fixture_genres.get(artist) or fixture_genres.get(artist.lower()) or []
-                tags = normalize_tags([(t["tag"], float(t.get("weight", 1))) for t in raw])
+    # Phase 2: Per-live-set comment fetch + Gemini parse (each set commits independently)
+    for row in live_rows:
+        vid = row["video_id"]
+        comments: list[str] = []
+        comments_ok = True
+        if offline:
+            comments = fixture_comments.get(vid) or []
+        else:
+            with get_connection(target) as conn:
+                cached = conn.execute(
+                    "SELECT comments_json FROM comments_cache WHERE video_id = ?",
+                    (vid,),
+                ).fetchone()
+            if cached:
+                comments = json.loads(cached["comments_json"])
             else:
-                tags = fetch_artist_tags(
-                    artist,
-                    gemini_api_key=gemini_key or None,
-                    use_gemini=bool(gemini_key),
-                )
+                try:
+                    comments = fetch_top_comments(vid, youtube_key)
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to fetch YouTube comments for %s (not caching): %s",
+                        vid,
+                        exc,
+                    )
+                    comments = []
+                    comments_ok = False
+                else:
+                    # Cache only verified comment responses (200 OK or 403 commentsDisabled)
+                    with get_connection(target) as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO comments_cache (video_id, comments_json, fetched_at)
+                            VALUES (?, ?, ?)
+                            ON CONFLICT(video_id) DO UPDATE SET
+                                comments_json=excluded.comments_json,
+                                fetched_at=excluded.fetched_at
+                            """,
+                            (vid, json.dumps(comments), _now()),
+                        )
 
+        # Prefer fixture-provided structured parse when running offline
+        fixture_parse = (fixture_videos.get(vid) or {}).get("live_set_parse")
+        if offline and fixture_parse:
+            parsed = fixture_parse
+            gemini_ok = False
+        else:
+            ts_source = pick_timestamp_source(row["description"] or "", comments)
+            parsed = parse_live_set(
+                title=row["title"] or "",
+                description=row["description"] or "",
+                timestamp_text=ts_source,
+                api_key=None if offline else (gemini_key or None),
+                use_gemini=not offline and bool(gemini_key),
+            )
+            gemini_ok = bool(parsed.get("from_gemini")) and not offline and comments_ok
+
+        with get_connection(target) as conn:
+            conn.execute(
+                """
+                UPDATE videos SET
+                    performing_djs_json = ?,
+                    event_name = ?,
+                    gemini_fetched = MAX(gemini_fetched, ?),
+                    enriched_at = ?
+                WHERE video_id = ?
+                """,
+                (
+                    json.dumps(parsed.get("performing_djs") or []),
+                    parsed.get("event_name") or row["title"],
+                    1 if gemini_ok else 0,
+                    _now(),
+                    vid,
+                ),
+            )
+            if gemini_ok:
+                # Replace prior offline/heuristic tracks with authoritative Gemini parse
+                conn.execute("DELETE FROM tracks WHERE video_id = ?", (vid,))
+            for track in parsed.get("tracks") or []:
+                conn.execute(
+                    """
+                    INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(video_id, start_seconds, artist, title) DO UPDATE SET
+                        remix_artist=excluded.remix_artist
+                    """,
+                    (
+                        vid,
+                        int(track.get("start_seconds") or 0),
+                        (track.get("artist") or "Unknown").strip(),
+                        (track.get("title") or "Unknown").strip(),
+                        track.get("remix_artist"),
+                    ),
+                )
+        stats["live_sets_parsed"] += 1
+
+    # Phase 3: Genres (MusicBrainz → Gemini allowlist → fixture);
+    # each artist commits independently so partial progress survives interruptions.
+    with get_connection(target) as conn:
+        pending_artists = [
+            r["artist"]
+            for r in conn.execute(
+                """
+                SELECT DISTINCT t.artist
+                FROM tracks t
+                WHERE t.artist IS NOT NULL AND t.artist != ''
+                  AND NOT EXISTS (SELECT 1 FROM genres g WHERE g.artist = t.artist)
+                ORDER BY t.artist
+                """
+            ).fetchall()
+        ]
+
+    for artist in pending_artists:
+        tags: list[tuple[str, float]] = []
+        if offline:
+            raw = fixture_genres.get(artist) or fixture_genres.get(artist.lower()) or []
+            tags = normalize_tags([(t["tag"], float(t.get("weight", 1))) for t in raw])
+        else:
+            tags = fetch_artist_tags(
+                artist,
+                gemini_api_key=gemini_key or None,
+                use_gemini=bool(gemini_key),
+            )
             if not tags:
                 raw = (
                     fixture_genres.get(artist)
@@ -397,6 +440,10 @@ def run_ingest(
                         [(t["tag"], float(t.get("weight", 1))) for t in raw]
                     )
 
+        if not tags:
+            continue
+
+        with get_connection(target) as conn:
             for tag, weight in tags[:8]:
                 conn.execute(
                     """
@@ -409,6 +456,8 @@ def run_ingest(
                 )
                 stats["genres_written"] += 1
 
+    # Phase 4: Record last ingest timestamp
+    with get_connection(target) as conn:
         conn.execute(
             """
             INSERT INTO meta (key, value) VALUES ('last_ingest_at', ?)

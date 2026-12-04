@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 
 LIVE_KEYWORDS = re.compile(
-    r"("
-    r"live\s*set|dj\s*set|festival|ultra|edc|tomorrowland|"
-    r"boilers?\s*room|mix\b|back[\s-]?to[\s-]?back|b2b|"
+    r"(?:"
+    r"\b(?:live\s*set|dj\s*set|festivals?|edc|tomorrowland|"
+    r"boilers?\s*room|mix|back[\s-]?to[\s-]?back|b2b|"
     r"mainstage|closing\s*set|opening\s*set|radio\s*show|"
-    r"essential\s*mix|recorded\s*live|full\s*set|live\s*from"
+    r"essential\s*mix|recorded\s*live|full\s*set|live\s*from)\b"
+    r"|\bultra\s+(?:music(?:\s+festival)?|miami|europe|japan|korea|australia|"
+    r"worldwide|mainstage|resistance|live|20\d{2})\b"
+    r"|(?:@|\bat)\s+ultra\b"
     r")",
     re.IGNORECASE,
 )
