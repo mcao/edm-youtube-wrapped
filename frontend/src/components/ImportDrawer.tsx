@@ -1,8 +1,20 @@
 import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { DragEvent } from 'react'
-import { fetchStatus, isAbortError, uploadImport } from '../lib/api'
-import type { DataStatusResponse, ImportResponse } from '../lib/types'
+import type { DragEvent, FormEvent } from 'react'
+import {
+  fetchMissingTracklists,
+  fetchStatus,
+  isAbortError,
+  submitSetTracklist,
+  uploadImport,
+} from '../lib/api'
+import { formatDuration, formatListens } from '../lib/format'
+import type {
+  DataStatusResponse,
+  ImportResponse,
+  MissingTracklistSet,
+  PasteTracklistResponse,
+} from '../lib/types'
 
 export interface ImportDrawerProps {
   open: boolean
@@ -167,6 +179,142 @@ function UploadCard({
   )
 }
 
+const TRACKLIST_PLACEHOLDER =
+  '01:13 Subtronics - Scream Saver\n02:13 Alice Deejay - Better Off Alone\n...'
+
+function formatTracklistSuccess(title: string, result: PasteTracklistResponse): string {
+  const trackLabel = result.tracks_saved === 1 ? 'track' : 'tracks'
+  const base = `Saved ${result.tracks_saved.toLocaleString()} ${trackLabel} for ${title}`
+  if (result.genres_written > 0) {
+    const genreLabel = result.genres_written === 1 ? 'genre' : 'genres'
+    return `${base} (${result.genres_written.toLocaleString()} ${genreLabel} written).`
+  }
+  return `${base}.`
+}
+
+function MissingTracklistRow({
+  set,
+  expanded,
+  draft,
+  submitting,
+  busy,
+  error,
+  onToggle,
+  onDraftChange,
+  onSubmit,
+  onCancel,
+}: {
+  set: MissingTracklistSet
+  expanded: boolean
+  draft: string
+  submitting: boolean
+  busy: boolean
+  error: string | null
+  onToggle: () => void
+  onDraftChange: (value: string) => void
+  onSubmit: (e: FormEvent<HTMLFormElement>) => void
+  onCancel: () => void
+}) {
+  const formId = useId()
+  const textareaId = useId()
+  const subtitle = [
+    set.channel_title,
+    formatListens(set.listen_count),
+    formatDuration(set.total_seconds),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  return (
+    <li className="rounded-xl border border-white/12 bg-white/[0.03] p-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <a
+            href={`https://www.youtube.com/watch?v=${encodeURIComponent(set.video_id)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block max-w-full rounded font-display text-sm font-bold text-paper transition hover:text-acid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink-soft"
+          >
+            {set.title}
+          </a>
+          <p className="mt-0.5 text-xs text-fog">{subtitle}</p>
+        </div>
+
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={formId}
+          disabled={busy}
+          onClick={onToggle}
+          className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink-soft disabled:cursor-not-allowed disabled:opacity-45 ${
+            expanded
+              ? 'border-acid/50 bg-acid/12 text-acid'
+              : 'border-white/20 bg-white/8 text-paper hover:border-acid/50 hover:text-acid'
+          }`}
+        >
+          Paste tracklist
+        </button>
+      </div>
+
+      {expanded && (
+        <form id={formId} onSubmit={onSubmit} className="mt-3 space-y-2.5 border-t border-white/10 pt-3">
+          <div>
+            <label htmlFor={textareaId} className="block text-xs font-medium text-fog">
+              Tracklist for {set.title}
+            </label>
+            <textarea
+              id={textareaId}
+              rows={5}
+              value={draft}
+              disabled={submitting}
+              onChange={(e) => onDraftChange(e.target.value)}
+              placeholder={TRACKLIST_PLACEHOLDER}
+              className="mt-1.5 w-full rounded-xl border border-white/15 bg-ink px-3 py-2 font-mono text-xs text-paper placeholder:text-fog/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid disabled:opacity-50"
+            />
+          </div>
+
+          {submitting && (
+            <p
+              role="status"
+              aria-live="polite"
+              className="text-xs font-medium text-acid"
+            >
+              Saving tracklist…
+            </p>
+          )}
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-ember/45 bg-ember/12 px-3 py-2 text-xs font-medium text-paper"
+            >
+              {error}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={submitting || draft.trim().length === 0}
+              className="rounded-full bg-acid px-3.5 py-1.5 text-xs font-semibold text-ink transition hover:bg-acid/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink-soft disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              Save tracklist
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={onCancel}
+              className="rounded-full border border-white/15 px-3 py-1.5 text-xs font-semibold text-fog transition hover:border-white/30 hover:text-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink-soft disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </li>
+  )
+}
+
 function ImportDrawerDialog({
   onClose,
   defaultYear,
@@ -185,6 +333,14 @@ function ImportDrawerDialog({
   const [statusNonce, setStatusNonce] = useState(0)
   const statusLoading = !status && !statusError
 
+  const [missingSets, setMissingSets] = useState<MissingTracklistSet[]>([])
+  const [missingNonce, setMissingNonce] = useState(0)
+  const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null)
+  const [tracklistDrafts, setTracklistDrafts] = useState<Record<string, string>>({})
+  const [submittingVideoId, setSubmittingVideoId] = useState<string | null>(null)
+  const [tracklistSuccess, setTracklistSuccess] = useState<string | null>(null)
+  const [tracklistError, setTracklistError] = useState<string | null>(null)
+
   const [yearInput, setYearInput] = useState(String(defaultYear))
   const [offline, setOffline] = useState(false)
   const [uploadingFile, setUploadingFile] = useState<string | null>(null)
@@ -192,6 +348,7 @@ function ImportDrawerDialog({
   const [importError, setImportError] = useState<string | null>(null)
 
   const uploadControllerRef = useRef<AbortController | null>(null)
+  const tracklistControllerRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -204,6 +361,7 @@ function ImportDrawerDialog({
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prevOverflow
       uploadControllerRef.current?.abort()
+      tracklistControllerRef.current?.abort()
     }
   }, [onClose])
 
@@ -224,6 +382,21 @@ function ImportDrawerDialog({
       controller.abort()
     }
   }, [statusNonce])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    Promise.resolve(fetchMissingTracklists(controller.signal))
+      .then((sets) => {
+        setMissingSets(Array.isArray(sets) ? sets : [])
+      })
+      .catch((err: unknown) => {
+        if (isAbortError(err)) return
+        setMissingSets([])
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [missingNonce])
 
   async function handleSelectFile(source: ImportSource, file: File) {
     uploadControllerRef.current?.abort()
@@ -247,6 +420,7 @@ function ImportDrawerDialog({
       })
       setImportSuccess(formatImportSummary(result))
       setStatusNonce((n) => n + 1)
+      setMissingNonce((n) => n + 1)
       onImportComplete()
     } catch (err: unknown) {
       if (isAbortError(err)) return
@@ -254,6 +428,46 @@ function ImportDrawerDialog({
     } finally {
       if (uploadControllerRef.current === controller) {
         setUploadingFile(null)
+      }
+    }
+  }
+
+  async function handleSubmitTracklist(
+    targetSet: MissingTracklistSet,
+    e: FormEvent<HTMLFormElement>,
+  ) {
+    e.preventDefault()
+    const draft = tracklistDrafts[targetSet.video_id] ?? ''
+    if (draft.trim().length === 0) return
+
+    tracklistControllerRef.current?.abort()
+    const controller = new AbortController()
+    tracklistControllerRef.current = controller
+
+    setSubmittingVideoId(targetSet.video_id)
+    setTracklistError(null)
+    setTracklistSuccess(null)
+
+    try {
+      const result = await submitSetTracklist(targetSet.video_id, draft, {
+        signal: controller.signal,
+      })
+      setMissingSets((prev) => prev.filter((item) => item.video_id !== targetSet.video_id))
+      setTracklistDrafts((prev) => {
+        const next = { ...prev }
+        delete next[targetSet.video_id]
+        return next
+      })
+      setExpandedVideoId(null)
+      setTracklistSuccess(formatTracklistSuccess(targetSet.title, result))
+      setStatusNonce((n) => n + 1)
+      onImportComplete()
+    } catch (err: unknown) {
+      if (isAbortError(err)) return
+      setTracklistError(err instanceof Error ? err.message : 'Failed to save tracklist.')
+    } finally {
+      if (tracklistControllerRef.current === controller) {
+        setSubmittingVideoId(null)
       }
     }
   }
@@ -487,6 +701,78 @@ function ImportDrawerDialog({
               </div>
             )}
           </section>
+
+          {missingSets.length > 0 ? (
+            <section aria-label="Missing tracklists" className="space-y-3">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-[0.2em] text-fog">
+                  Missing Tracklists ({missingSets.length}{' '}
+                  {missingSets.length === 1 ? 'set' : 'sets'})
+                </h3>
+                <p className="mt-1 text-xs text-fog">
+                  Paste a tracklist from 1001Tracklists or YouTube comments to parse tracks for
+                  sets without one.
+                </p>
+              </div>
+
+              {tracklistSuccess && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl border border-teal/35 bg-teal/10 px-4 py-3 text-xs font-medium text-paper"
+                >
+                  {tracklistSuccess}
+                </div>
+              )}
+
+              <ul className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+                {missingSets.map((set) => {
+                  const isExpanded = expandedVideoId === set.video_id
+                  const isSubmitting = submittingVideoId === set.video_id
+                  return (
+                    <MissingTracklistRow
+                      key={set.video_id}
+                      set={set}
+                      expanded={isExpanded}
+                      draft={tracklistDrafts[set.video_id] ?? ''}
+                      submitting={isSubmitting}
+                      busy={submittingVideoId !== null}
+                      error={isExpanded ? tracklistError : null}
+                      onToggle={() => {
+                        setTracklistError(null)
+                        setExpandedVideoId((prev) =>
+                          prev === set.video_id ? null : set.video_id,
+                        )
+                      }}
+                      onDraftChange={(value) => {
+                        setTracklistDrafts((prev) => ({
+                          ...prev,
+                          [set.video_id]: value,
+                        }))
+                      }}
+                      onSubmit={(e) => {
+                        void handleSubmitTracklist(set, e)
+                      }}
+                      onCancel={() => {
+                        setTracklistError(null)
+                        setExpandedVideoId(null)
+                      }}
+                    />
+                  )
+                })}
+              </ul>
+            </section>
+          ) : (
+            tracklistSuccess && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="rounded-xl border border-teal/35 bg-teal/10 px-4 py-3 text-xs font-medium text-paper"
+              >
+                {tracklistSuccess}
+              </div>
+            )
+          )}
         </div>
       </motion.div>
     </motion.div>

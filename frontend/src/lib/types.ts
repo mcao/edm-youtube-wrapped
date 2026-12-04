@@ -125,3 +125,19 @@ export interface ImportResponse {
     unmatched: number
   }
 }
+
+export interface MissingTracklistSet {
+  video_id: string
+  title: string
+  channel_title: string | null
+  listen_count: number
+  total_seconds: number
+}
+
+export interface PasteTracklistResponse {
+  ok: boolean
+  video_id: string
+  tracks_saved: number
+  performing_djs: string[]
+  genres_written: number
+}
