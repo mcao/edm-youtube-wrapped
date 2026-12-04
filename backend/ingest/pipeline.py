@@ -13,7 +13,7 @@ from app.db import get_connection, init_db
 from ingest.classify import classify_video
 from ingest.gemini import parse_live_set
 from ingest.genres import fetch_artist_tags, normalize_tags
-from ingest.parse_history import load_watch_history
+from ingest.parse_history import load_watch_history, resolve_listen_seconds
 from ingest.youtube import fetch_top_comments, fetch_videos, pick_timestamp_source
 
 logger = logging.getLogger(__name__)
@@ -246,14 +246,14 @@ def run_ingest(
 
         # Listens
         for e in entries:
-            # Cap estimated seconds by known duration when available
+            # Resolve estimated seconds using known video duration when available
             dur_row = conn.execute(
                 "SELECT duration_seconds FROM videos WHERE video_id = ?",
                 (e.video_id,),
             ).fetchone()
-            estimated = e.estimated_seconds
-            if dur_row and dur_row["duration_seconds"]:
-                estimated = min(estimated, int(dur_row["duration_seconds"]))
+            estimated = resolve_listen_seconds(
+                e, dur_row["duration_seconds"] if dur_row else None
+            )
             conn.execute(
                 """
                 INSERT INTO listens (video_id, listened_at, estimated_seconds, source_header)

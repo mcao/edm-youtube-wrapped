@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 from ingest.parse_history import (
+    DEFAULT_SESSION_END_SECONDS,
     MIN_LISTEN_SECONDS,
+    SESSION_GAP_SECONDS,
+    HistoryEntry,
     extract_video_id,
     load_watch_history,
+    resolve_listen_seconds,
 )
 
 
@@ -171,3 +176,88 @@ def test_wrong_year_and_non_array_rejected(tmp_path: Path):
     bad.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="JSON array"):
         load_watch_history(bad, year=2026)
+
+
+def test_is_session_end_flags_final_and_post_gap_entries(tmp_path: Path):
+    path = _write_history(
+        tmp_path,
+        [
+            {
+                "header": "YouTube",
+                "title": "Watched Set 1",
+                "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaaa",
+                "time": "2026-06-01T18:00:00.000Z",
+            },
+            {
+                "header": "YouTube",
+                "title": "Watched Set 2 (overnight gap after)",
+                "titleUrl": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
+                "time": "2026-06-01T18:30:00.000Z",  # +30m from Set 1
+            },
+            {
+                "header": "YouTube",
+                "title": "Watched Set 3 (exact 6h gap after)",
+                "titleUrl": "https://www.youtube.com/watch?v=ccccccccccc",
+                "time": "2026-06-02T10:00:00.000Z",  # +15.5h > 6h gap
+            },
+            {
+                "header": "YouTube",
+                "title": "Watched Set 4 (final)",
+                "titleUrl": "https://www.youtube.com/watch?v=ddddddddddd",
+                "time": "2026-06-02T16:00:00.000Z",  # +6h == SESSION_GAP_SECONDS
+            },
+        ],
+    )
+
+    entries = load_watch_history(path, year=2026)
+    by_id = {e.video_id: e for e in entries}
+
+    assert by_id["aaaaaaaaaaa"].estimated_seconds == 1800
+    assert by_id["aaaaaaaaaaa"].is_session_end is False
+
+    assert by_id["bbbbbbbbbbb"].estimated_seconds == DEFAULT_SESSION_END_SECONDS
+    assert by_id["bbbbbbbbbbb"].is_session_end is True
+
+    # Exact 6h boundary is not strictly > SESSION_GAP_SECONDS
+    assert by_id["ccccccccccc"].estimated_seconds == SESSION_GAP_SECONDS
+    assert by_id["ccccccccccc"].is_session_end is False
+
+    assert by_id["ddddddddddd"].estimated_seconds == DEFAULT_SESSION_END_SECONDS
+    assert by_id["ddddddddddd"].is_session_end is True
+
+
+def test_resolve_listen_seconds_handles_session_end_and_known_durations():
+    ts = datetime(2026, 6, 1, 18, 0, tzinfo=timezone.utc)
+    session_end_entry = HistoryEntry(
+        video_id="aaaaaaaaaaa",
+        title="90-min Live Set",
+        title_url="https://www.youtube.com/watch?v=aaaaaaaaaaa",
+        listened_at=ts,
+        header="YouTube",
+        estimated_seconds=DEFAULT_SESSION_END_SECONDS,
+        is_session_end=True,
+    )
+    mid_session_entry = HistoryEntry(
+        video_id="bbbbbbbbbbb",
+        title="Mid-session listen",
+        title_url="https://www.youtube.com/watch?v=bbbbbbbbbbb",
+        listened_at=ts,
+        header="YouTube",
+        estimated_seconds=900,
+        is_session_end=False,
+    )
+
+    # Session-end uses full known duration (90-min live set -> 5400s, not 180s)
+    assert resolve_listen_seconds(session_end_entry, 5400) == 5400
+    # Session-end caps absurdly long videos (e.g. 10h stream) at SESSION_GAP_SECONDS
+    assert resolve_listen_seconds(session_end_entry, 36000) == SESSION_GAP_SECONDS
+    # Session-end falls back to 180s when duration is unknown or non-positive
+    assert resolve_listen_seconds(session_end_entry, None) == DEFAULT_SESSION_END_SECONDS
+    assert resolve_listen_seconds(session_end_entry, 0) == DEFAULT_SESSION_END_SECONDS
+
+    # Non-session-end keeps inter-watch delta when shorter than video duration
+    assert resolve_listen_seconds(mid_session_entry, 5400) == 900
+    # Non-session-end still caps by video duration when song is shorter than delta
+    assert resolve_listen_seconds(mid_session_entry, 215) == 215
+    # Non-session-end keeps delta when duration is unknown
+    assert resolve_listen_seconds(mid_session_entry, None) == 900
