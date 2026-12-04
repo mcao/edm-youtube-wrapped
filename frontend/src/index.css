@@ -16,8 +16,32 @@
   box-sizing: border-box;
 }
 
-html {
-  scroll-behavior: smooth;
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  .atmosphere-drift-slow {
+    animation: drift 18s ease-in-out infinite;
+  }
+
+  .atmosphere-drift-reverse {
+    animation: drift 22s ease-in-out infinite reverse;
+  }
+
+  .atmosphere-drift-slower {
+    animation: drift 26s ease-in-out infinite;
+  }
 }
 
 body {
