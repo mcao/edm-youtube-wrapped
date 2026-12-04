@@ -243,6 +243,10 @@ def run_ingest(
                             "thumbnail_url": None,
                         }
             else:
+                logger.info(
+                    "Fetching YouTube metadata for %d video(s)...",
+                    len(need_fetch),
+                )
                 api_fetched = fetch_videos(need_fetch, youtube_key, client=http_client)
                 fetched_from_youtube = set(api_fetched.keys())
                 fetched.update(api_fetched)
@@ -581,6 +585,13 @@ def run_ingest(
                     ).fetchall()
                 ]
 
+        logger.info(
+            "Phase 1 committed: %d listens across %d videos (%d live set(s) queued for parsing)",
+            stats["listens_upserted"],
+            stats["unique_videos"],
+            len(live_rows),
+        )
+
         # Preload comments cache in bulk before Phase 2
         cached_comments: dict[str, list[str]] = {}
         if not offline and live_rows:
@@ -592,7 +603,8 @@ def run_ingest(
                         continue
 
         # Phase 2: Per-live-set comment fetch + Gemini parse (each set commits independently)
-        for row in live_rows:
+        total_sets = len(live_rows)
+        for idx, row in enumerate(live_rows, start=1):
             vid = row["video_id"]
             if row["gemini_fetched"] == 1 and (offline or not gemini_key):
                 logger.warning(
@@ -600,6 +612,14 @@ def run_ingest(
                     vid,
                 )
                 continue
+
+            logger.info(
+                "[%d/%d] Parsing live set %s: %s",
+                idx,
+                total_sets,
+                vid,
+                (row["title"] or "")[:72],
+            )
 
             comments: list[str] = []
             comments_ok = True
@@ -699,6 +719,14 @@ def run_ingest(
                         ),
                     )
             stats["live_sets_parsed"] += 1
+            logger.info(
+                "[%d/%d] Saved %s: %d track(s), DJs=%s",
+                idx,
+                total_sets,
+                vid,
+                len(parsed.get("tracks") or []),
+                ", ".join(parsed.get("performing_djs") or []) or "none",
+            )
 
         # Phase 3: Genres (MusicBrainz → Gemini allowlist → fixture);
         # preload existing genre artists + negative-cached artists in bulk;
@@ -736,7 +764,14 @@ def run_ingest(
             seen_pending_keys.add(artist_key)
             pending_artists.append(artist)
 
-        for artist in pending_artists:
+        total_artists = len(pending_artists)
+        if total_artists:
+            logger.info(
+                "Phase 3: looking up genres for %d artist(s)...",
+                total_artists,
+            )
+
+        for idx, artist in enumerate(pending_artists, start=1):
             artist_key = artist.strip().lower()
             tags: list[tuple[str, float]] = []
             lookup_status: dict[str, bool] = {"ok": True}
@@ -776,6 +811,12 @@ def run_ingest(
                             """,
                             (artist_key, _now()),
                         )
+                logger.info(
+                    "[%d/%d] Genre lookup: %s -> no tags",
+                    idx,
+                    total_artists,
+                    artist,
+                )
                 continue
 
             with get_connection(target) as conn:
@@ -794,6 +835,13 @@ def run_ingest(
                         (artist, tag, weight),
                     )
                     stats["genres_written"] += 1
+            logger.info(
+                "[%d/%d] Genre lookup: %s -> %s",
+                idx,
+                total_artists,
+                artist,
+                ", ".join(tag for tag, _ in tags[:5]),
+            )
 
     # Phase 4: Record last ingest timestamp and wrapped year
     with get_connection(target) as conn:

@@ -169,7 +169,15 @@ def run_spotify_ingest(
         seen_pending_keys.add(artist_key)
         pending_artists.append(artist)
 
+    logger.info(
+        "Spotify Phase 1 committed: %d listens across %d tracks (%d artist(s) queued for genre lookup)",
+        stats["spotify_listens_upserted"],
+        stats["spotify_tracks_upserted"],
+        len(pending_artists),
+    )
+
     # Phase 2: Genres for Spotify artists (reusing single httpx.Client + genai.Client)
+    total_artists = len(pending_artists)
     with ExitStack() as stack:
         http_client: httpx.Client | None = None
         genai_client: Any = None
@@ -185,7 +193,7 @@ def run_spotify_ingest(
                         exc,
                     )
 
-        for artist in pending_artists:
+        for idx, artist in enumerate(pending_artists, start=1):
             artist_key = artist.strip().lower()
             tags: list[tuple[str, float]] = []
             lookup_status: dict[str, bool] = {"ok": True}
@@ -225,6 +233,12 @@ def run_spotify_ingest(
                             """,
                             (artist_key, _now()),
                         )
+                logger.info(
+                    "[%d/%d] Spotify genre lookup: %s -> no tags",
+                    idx,
+                    total_artists,
+                    artist,
+                )
                 continue
 
             with get_connection(target) as conn:
@@ -243,6 +257,13 @@ def run_spotify_ingest(
                         (artist, tag, weight),
                     )
                     stats["genres_written"] += 1
+            logger.info(
+                "[%d/%d] Spotify genre lookup: %s -> %s",
+                idx,
+                total_artists,
+                artist,
+                ", ".join(tag for tag, _ in tags[:5]),
+            )
 
     with get_connection(target) as conn:
         conn.execute(
