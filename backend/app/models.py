@@ -46,6 +46,18 @@ class TopArtist(BaseModel):
     sources: list[str] = Field(default_factory=list)
 
 
+class SongVersion(BaseModel):
+    label: str
+    remix_artist: str | None = None
+    artist: str
+    title: str
+    play_count: int
+    total_seconds: int
+    is_master: bool = False
+    badge: SongBadge
+    sources: list[str] = Field(default_factory=list)
+
+
 class TopSong(BaseModel):
     artist: str
     title: str
@@ -54,6 +66,9 @@ class TopSong(BaseModel):
     total_seconds: int
     badge: SongBadge
     sources: list[str] = Field(default_factory=list)
+    remix_count: int = 0
+    version_count: int = 1
+    versions: list[SongVersion] = Field(default_factory=list)
 
 
 class GenreSlice(BaseModel):

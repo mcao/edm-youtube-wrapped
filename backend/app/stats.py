@@ -10,13 +10,16 @@ from collections import defaultdict
 from ingest.gemini import clean_dj_name
 
 from .artist_credits import (
+    canonical_artist_key,
     clean_artist_credit_display,
     is_placeholder_name as _is_placeholder_name,
     split_artist_credits,
+    split_primary_and_featured_artists,
 )
 from .models import (
     GenreSlice,
     Mode,
+    SongVersion,
     SummaryStats,
     TopArtist,
     TopDJ,
@@ -28,10 +31,194 @@ from .models import (
 from .story_metrics import build_listening_timeline, normalize_festival_name
 
 DEFAULT_WRAPPED_YEAR = 2026
+TOP_LIST_LIMIT = 20
 UMBRELLA_GENRES: frozenset[str] = frozenset({"Electronic", "Dance", "EDM", "Club"})
 UMBRELLA_GENRE_FACTOR = 0.25
 _UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_GENRES)
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
+_VERSION_PAREN_RE = re.compile(
+    r"\s*[\(\[]"
+    r"(?:acapp?ella|original\s+mix|radio\s+edit|extended\s+mix|club\s+mix|"
+    r"live(?:\s+edit)?|intro(?:\s+edit)?|outro(?:\s+edit)?|short\s+edit|"
+    r"official\s+(?:music\s+)?video|official\s+audio|lyric\s+video|visualizer|"
+    r"prod\.?\s+by\s+[^\)\]]+)"
+    r"[\)\]]",
+    re.IGNORECASE,
+)
+_REMIX_LABEL_SUFFIX_RE = re.compile(
+    r"\b(?:remix|edit|bootleg|flip|vip|rework|mashup)\s*$",
+    re.IGNORECASE,
+)
+_REMIX_STRIP_SUFFIX_RE = re.compile(
+    r"\s+(?:remix|edit|bootleg|flip|rework|mashup)\s*$",
+    re.IGNORECASE,
+)
+_WS_RE = re.compile(r"\s+")
+
+
+def _is_placeholder_song(data: dict) -> bool:
+    """Return True when a song bucket is an unidentified placeholder like 'Artist - ID'."""
+    return _is_placeholder_name(data.get("title")) or (
+        _is_placeholder_name(data.get("artist"))
+        and _is_placeholder_name(data.get("title"))
+    )
+
+
+def _credits_for_artist_agg(
+    artist_raw: str | None, *, include_featured: bool
+) -> list[str]:
+    """Return non-placeholder artist credits for Top Artists / unique_artists."""
+    primaries, featured = split_primary_and_featured_artists(artist_raw)
+    selected = primaries + featured if include_featured else primaries
+    return [credit for credit in selected if not _is_placeholder_name(credit)]
+
+
+def _base_song_title_key(title: str | None) -> str:
+    """Normalize a song title to group Original + Remix/Acappella/Edit versions together."""
+    cleaned = _VERSION_PAREN_RE.sub("", (title or "").strip()).strip()
+    cleaned = _WS_RE.sub(" ", cleaned).lower()
+    return cleaned or (title or "").strip().lower()
+
+
+def _format_version_label(remix_artist: str | None) -> str:
+    trimmed = (remix_artist or "").strip()
+    if not trimmed:
+        return "Original"
+    if _REMIX_LABEL_SUFFIX_RE.search(trimmed):
+        return trimmed
+    return f"{trimmed} Remix"
+
+
+def _remix_version_key(remix_artist: str | None) -> str:
+    trimmed = (remix_artist or "").strip()
+    if not trimmed:
+        return "__original__"
+    stripped = _REMIX_STRIP_SUFFIX_RE.sub("", trimmed).strip() or trimmed
+    return canonical_artist_key(stripped) or stripped.lower()
+
+
+def _build_grouped_top_songs(
+    song_agg: dict[tuple, dict],
+    *,
+    is_all_mode: bool = False,
+    default_badge: str | None = None,
+    limit: int = TOP_LIST_LIMIT,
+) -> tuple[list[TopSong], int]:
+    """Group songs by base track across versions/remixes, promoting the most-played version as master.
+
+    Returns ``(top_songs[:limit], unique_song_family_count)``.
+    """
+    families: dict[tuple, dict[str, dict]] = {}
+
+    for bucket_key, data in song_agg.items():
+        if _is_placeholder_song(data):
+            continue
+
+        primaries, _ = split_primary_and_featured_artists(data["artist"])
+        lead_artist = primaries[0] if primaries else data["artist"]
+        lead_key = canonical_artist_key(lead_artist) or (lead_artist or "").strip().lower()
+        base_title = _base_song_title_key(data["title"])
+
+        # Preserve unlinked platform isolation in unified "all" mode so unapproved
+        # Spotify <-> YouTube tracks never accidentally merge across platforms.
+        if is_all_mode:
+            ns = "linked" if bucket_key[0] == "recording" else str(bucket_key[0])
+            family_key: tuple = (ns, lead_key, base_title)
+        else:
+            family_key = (lead_key, base_title)
+
+        version_map = families.setdefault(family_key, {})
+        remix_raw = (data.get("remix_artist") or "").strip() or None
+        ver_key = _remix_version_key(remix_raw)
+
+        ver_entry = version_map.setdefault(
+            ver_key,
+            {
+                "remix_artist": remix_raw,
+                "artist_counts": defaultdict(int),
+                "title_counts": defaultdict(int),
+                "remix_counts": defaultdict(int),
+                "play_count": 0,
+                "total_seconds": 0,
+                "sources": set(),
+            },
+        )
+        plays = int(data["play_count"] or 0)
+        secs = int(data["total_seconds"] or 0)
+        ver_entry["play_count"] += plays
+        ver_entry["total_seconds"] += secs
+        ver_entry["artist_counts"][data["artist"]] += plays
+        ver_entry["title_counts"][data["title"]] += plays
+        if remix_raw:
+            ver_entry["remix_counts"][remix_raw] += plays
+        if "sources" in data:
+            ver_entry["sources"].update(data["sources"])
+        elif default_badge == "spotify":
+            ver_entry["sources"].add("spotify")
+
+    grouped_songs: list[TopSong] = []
+    for version_map in families.values():
+        built_versions: list[SongVersion] = []
+        family_sources: set[str] = set()
+        for ver_entry in version_map.values():
+            ver_artist = _pick_best_display_name(ver_entry["artist_counts"])
+            ver_title = _pick_best_display_name(ver_entry["title_counts"])
+            ver_remix = (
+                _pick_best_display_name(ver_entry["remix_counts"])
+                if ver_entry["remix_counts"]
+                else None
+            )
+            ver_sources = set(ver_entry["sources"])
+            family_sources.update(ver_sources)
+            ver_badge = default_badge or _badge_for_sources(ver_sources)
+            built_versions.append(
+                SongVersion(
+                    label=_format_version_label(ver_remix),
+                    remix_artist=ver_remix,
+                    artist=ver_artist,
+                    title=ver_title,
+                    play_count=ver_entry["play_count"],
+                    total_seconds=ver_entry["total_seconds"],
+                    is_master=False,
+                    badge=ver_badge,  # type: ignore[arg-type]
+                    sources=_ordered_sources(ver_sources),
+                )
+            )
+
+        # Master = version with highest play_count (tie-break: total_seconds, Original preferred on exact tie)
+        built_versions.sort(
+            key=lambda v: (
+                -v.play_count,
+                -v.total_seconds,
+                0 if v.remix_artist is None else 1,
+                v.label.lower(),
+            )
+        )
+        master = built_versions[0]
+        master.is_master = True
+
+        total_plays = sum(v.play_count for v in built_versions)
+        total_secs = sum(v.total_seconds for v in built_versions)
+        remix_count = sum(1 for v in built_versions if v.remix_artist is not None)
+        family_badge = default_badge or _badge_for_sources(family_sources)
+
+        grouped_songs.append(
+            TopSong(
+                artist=master.artist,
+                title=master.title,
+                remix_artist=master.remix_artist,
+                play_count=total_plays,
+                total_seconds=total_secs,
+                badge=family_badge,  # type: ignore[arg-type]
+                sources=_ordered_sources(family_sources),
+                remix_count=remix_count,
+                version_count=len(built_versions),
+                versions=built_versions,
+            )
+        )
+
+    grouped_songs.sort(key=lambda s: (s.play_count, s.total_seconds), reverse=True)
+    return grouped_songs[:limit], len(families)
 
 
 def _pick_best_display_name(display_counts: dict[str, int]) -> str:
@@ -152,7 +339,7 @@ WHERE v.classification = 'live_set'
 {year_clause}
 GROUP BY v.video_id
 ORDER BY listen_count DESC, total_seconds DESC
-LIMIT 5
+LIMIT 20
 """
 
 
@@ -199,7 +386,7 @@ def _genre_slices(
     # COLLATE NOCASE constraints cannot double-count an artist's genre weight.
     db_artist_tags: dict[str, dict[str, tuple[str, float]]] = defaultdict(dict)
     for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres ORDER BY id"):
-        artist_key = (g["artist"] or "").strip().lower()
+        artist_key = canonical_artist_key(g["artist"]) or (g["artist"] or "").strip().lower()
         if not artist_key:
             continue
         tag = (g["tag"] or "").strip()
@@ -344,7 +531,7 @@ def _genre_fallback_keys(
     split_set = set(split_keys)
     fallbacks: list[str] = []
     for candidate in (artist_display, (artist_raw or "").strip()):
-        key = candidate.strip().lower()
+        key = canonical_artist_key(candidate) or candidate.strip().lower()
         if key and key not in split_set and key not in fallbacks:
             fallbacks.append(key)
     return fallbacks
@@ -413,6 +600,8 @@ def _load_active_recording_maps(
 def _build_spotify_wrapped(
     conn: sqlite3.Connection,
     year: int | None = None,
+    *,
+    include_featured: bool = False,
 ) -> WrappedResponse:
     year_where = "WHERE substr(l.listened_at, 1, 4) = ?" if year is not None else ""
     year_params: tuple[str, ...] = (str(year),) if year is not None else ()
@@ -482,14 +671,15 @@ def _build_spotify_wrapped(
         bucket["play_count"] += plays
         bucket["total_seconds"] += secs
 
-        split_credits = [
-            credit
-            for credit in split_artist_credits(artist_raw)
-            if not _is_placeholder_name(credit)
-        ]
+        split_credits = _credits_for_artist_agg(
+            artist_raw, include_featured=include_featured
+        )
+        split_keys: list[str] = []
         for credit in split_credits:
+            artist_key = canonical_artist_key(credit) or credit.lower()
+            split_keys.append(artist_key)
             ab = artist_agg.setdefault(
-                credit.lower(),
+                artist_key,
                 {
                     "display_counts": defaultdict(int),
                     "play_count": 0,
@@ -500,12 +690,17 @@ def _build_spotify_wrapped(
             ab["play_count"] += plays
             ab["total_seconds"] += secs
 
-        split_keys = [credit.lower() for credit in split_credits]
         genre_play_records.append(
             (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    top_songs, unique_songs = _build_grouped_top_songs(
+        song_agg,
+        is_all_mode=False,
+        default_badge="spotify",
+        limit=TOP_LIST_LIMIT,
+    )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode="spotify")
 
     summary = SummaryStats(
@@ -516,7 +711,7 @@ def _build_spotify_wrapped(
         sets_played=0,
         tracks_played=tracks_played,
         unique_artists=len(artist_agg),
-        unique_songs=len(song_agg),
+        unique_songs=unique_songs,
     )
 
     top_artists = sorted(
@@ -531,31 +726,7 @@ def _build_spotify_wrapped(
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
-    )[:10]
-
-    top_songs = sorted(
-        [
-            TopSong(
-                artist=data["artist"],
-                title=data["title"],
-                remix_artist=data["remix_artist"],
-                play_count=data["play_count"],
-                total_seconds=data["total_seconds"],
-                badge="spotify",
-                sources=["spotify"],
-            )
-            for data in song_agg.values()
-            if not (
-                _is_placeholder_name(data["title"])
-                or (
-                    _is_placeholder_name(data["artist"])
-                    and _is_placeholder_name(data["title"])
-                )
-            )
-        ],
-        key=lambda s: (s.play_count, s.total_seconds),
-        reverse=True,
-    )[:10]
+    )[:TOP_LIST_LIMIT]
 
     artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
     top_genres = _genre_slices(conn, artist_names, genre_play_records)
@@ -580,9 +751,11 @@ def build_wrapped(
     conn: sqlite3.Connection,
     mode: Mode,
     year: int | None = None,
+    *,
+    include_featured: bool = False,
 ) -> WrappedResponse:
     if mode == "spotify":
-        return _build_spotify_wrapped(conn, year=year)
+        return _build_spotify_wrapped(conn, year=year, include_featured=include_featured)
 
     is_all_mode = mode == "all"
     year_and = " AND substr(l.listened_at, 1, 4) = ? " if year is not None else ""
@@ -662,14 +835,15 @@ def build_wrapped(
         bucket["total_seconds"] += seconds
         bucket["sources"].add(classification)
 
-        split_credits = [
-            credit
-            for credit in split_artist_credits(artist_raw)
-            if not _is_placeholder_name(credit)
-        ]
+        split_credits = _credits_for_artist_agg(
+            artist_raw, include_featured=include_featured
+        )
+        split_keys: list[str] = []
         for credit in split_credits:
+            artist_key = canonical_artist_key(credit) or credit.lower()
+            split_keys.append(artist_key)
             ab = artist_agg.setdefault(
-                credit.lower(),
+                artist_key,
                 {
                     "display_counts": defaultdict(int),
                     "play_count": 0,
@@ -682,7 +856,6 @@ def build_wrapped(
             ab["total_seconds"] += seconds
             ab["sources"].add(classification)
 
-        split_keys = [credit.lower() for credit in split_credits]
         genre_play_records.append(
             (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
@@ -800,6 +973,11 @@ def build_wrapped(
             )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    top_songs, unique_songs = _build_grouped_top_songs(
+        song_agg,
+        is_all_mode=is_all_mode,
+        limit=TOP_LIST_LIMIT,
+    )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode=mode)
 
     summary = SummaryStats(
@@ -810,7 +988,7 @@ def build_wrapped(
         sets_played=sets_played,
         tracks_played=tracks_played,
         unique_artists=len(artist_agg),
-        unique_songs=len(song_agg),
+        unique_songs=unique_songs,
     )
 
     set_rows = conn.execute(
@@ -934,7 +1112,7 @@ def build_wrapped(
         ],
         key=lambda d: (d.listen_count, d.total_seconds),
         reverse=True,
-    )[:5]
+    )[:TOP_LIST_LIMIT]
 
     top_festivals = sorted(
         [
@@ -957,7 +1135,7 @@ def build_wrapped(
             for data in festival_agg.values()
         ],
         key=lambda f: (-f.listen_count, -f.total_seconds, f.name.lower()),
-    )[:10]
+    )[:TOP_LIST_LIMIT]
 
     top_artists = sorted(
         [
@@ -971,31 +1149,7 @@ def build_wrapped(
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
-    )[:10]
-
-    top_songs = sorted(
-        [
-            TopSong(
-                artist=data["artist"],
-                title=data["title"],
-                remix_artist=data["remix_artist"],
-                play_count=data["play_count"],
-                total_seconds=data["total_seconds"],
-                badge=_badge_for_sources(data["sources"]),  # type: ignore[arg-type]
-                sources=_ordered_sources(data["sources"]),
-            )
-            for data in song_agg.values()
-            if not (
-                _is_placeholder_name(data["title"])
-                or (
-                    _is_placeholder_name(data["artist"])
-                    and _is_placeholder_name(data["title"])
-                )
-            )
-        ],
-        key=lambda s: (s.play_count, s.total_seconds),
-        reverse=True,
-    )[:10]
+    )[:TOP_LIST_LIMIT]
 
     artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
     top_genres = _genre_slices(conn, artist_names, genre_play_records)

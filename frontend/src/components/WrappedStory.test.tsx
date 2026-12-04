@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { WrappedResponse } from '../lib/types'
 import { WrappedStory } from './WrappedStory'
 
@@ -157,8 +157,11 @@ describe('WrappedStory', () => {
 
     // Summary stats
     expect(screen.getByText('13')).toBeInTheDocument() // 12.6 >= 10 -> "13"
+    expect(screen.getByText('unique sets')).toBeInTheDocument()
+    expect(screen.getByText('9 listens')).toBeInTheDocument()
     expect(screen.getByText('19')).toBeInTheDocument()
     expect(screen.getByText('unique artists')).toBeInTheDocument()
+    expect(screen.getByText('primary artists')).toBeInTheDocument()
     expect(screen.getByText('44')).toBeInTheDocument()
     expect(screen.getByText('unique songs')).toBeInTheDocument()
 
@@ -191,11 +194,12 @@ describe('WrappedStory', () => {
 
     render(<WrappedStory data={data} mode="spotify" />)
 
-    expect(screen.queryByText('Top 5 sets')).not.toBeInTheDocument()
-    expect(screen.queryByText('Top 5 performing DJs')).not.toBeInTheDocument()
+    expect(screen.queryByText('Top sets')).not.toBeInTheDocument()
+    expect(screen.queryByText('Top performing DJs')).not.toBeInTheDocument()
     expect(screen.queryByText('Top festivals & venues')).not.toBeInTheDocument()
-    expect(screen.getByText('tracks streamed')).toBeInTheDocument()
     expect(screen.getByText('plays kept (≥45s)')).toBeInTheDocument()
+    expect(screen.getByText('unique songs')).toBeInTheDocument()
+    expect(screen.getByText('unique artists')).toBeInTheDocument()
     expect(screen.getByText('8.5')).toBeInTheDocument()
   })
 
@@ -397,7 +401,9 @@ describe('WrappedStory', () => {
     expect(
       screen.getByText('YouTube Live Sets + Songs + Spotify — your complete 2026 listening picture.'),
     ).toBeInTheDocument()
-    expect(screen.getByText('tracks across platforms')).toBeInTheDocument()
+    expect(screen.getByText('unique sets')).toBeInTheDocument()
+    expect(screen.getByText('unique songs')).toBeInTheDocument()
+    expect(screen.getByText('unique artists')).toBeInTheDocument()
     expect(
       screen.getByText('How your 2026 YouTube and Spotify listening rose and peaked month by month.'),
     ).toBeInTheDocument()
@@ -405,12 +411,12 @@ describe('WrappedStory', () => {
       screen.getByText('Unified across YouTube live sets, songs, and Spotify streams.'),
     ).toBeInTheDocument()
     expect(
-      screen.getByText('Matched across YouTube live sets, songs, and Spotify plays.'),
+      screen.getByText(/Matched across YouTube live sets, songs, and Spotify plays\./),
     ).toBeInTheDocument()
 
     // Full sections are visible in unified all mode
-    expect(screen.getByText('Top 5 sets')).toBeInTheDocument()
-    expect(screen.getByText('Top 5 performing DJs')).toBeInTheDocument()
+    expect(screen.getByText('Top sets')).toBeInTheDocument()
+    expect(screen.getByText('Top performing DJs')).toBeInTheDocument()
     expect(screen.getByText('Top festivals & venues')).toBeInTheDocument()
     expect(screen.getByText('Monthly listening rhythm')).toBeInTheDocument()
     expect(screen.getByText('Top genres')).toBeInTheDocument()
@@ -421,5 +427,107 @@ describe('WrappedStory', () => {
     expect(screen.getAllByText('Spotify').length).toBeGreaterThanOrEqual(4)
     // 1 cross-platform artist (Fred again..) + 2 cross-platform songs
     expect(screen.getAllByText('Cross-platform')).toHaveLength(3)
+  })
+
+  it('expands top lists from top 5 to top 20, drills into song remixes, and toggles featured artists', () => {
+    const onToggleFeatured = vi.fn()
+
+    const topArtists = Array.from({ length: 12 }, (_, idx) => ({
+      name: `Artist ${idx + 1}`,
+      play_count: 50 - idx,
+      total_seconds: 1200,
+      sources: ['live_set'],
+    }))
+
+    const data = makeEmptyWrapped({
+      top_artists: topArtists,
+      top_songs: [
+        {
+          artist: 'Benny Benassi ft. Gary Go',
+          title: 'Cinema',
+          remix_artist: 'Skrillex',
+          play_count: 18,
+          total_seconds: 3600,
+          badge: 'live_sets',
+          sources: ['live_set'],
+          remix_count: 2,
+          version_count: 3,
+          versions: [
+            {
+              label: 'Skrillex Remix',
+              remix_artist: 'Skrillex',
+              artist: 'Benny Benassi ft. Gary Go',
+              title: 'Cinema',
+              play_count: 12,
+              total_seconds: 2400,
+              is_master: true,
+              badge: 'live_sets',
+              sources: ['live_set'],
+            },
+            {
+              label: 'Original',
+              remix_artist: null,
+              artist: 'Benny Benassi ft. Gary Go',
+              title: 'Cinema',
+              play_count: 4,
+              total_seconds: 800,
+              is_master: false,
+              badge: 'live_sets',
+              sources: ['live_set'],
+            },
+            {
+              label: 'Luca Lush Remix',
+              remix_artist: 'Luca Lush',
+              artist: 'Benny Benassi',
+              title: 'Cinema',
+              play_count: 2,
+              total_seconds: 400,
+              is_master: false,
+              badge: 'live_sets',
+              sources: ['live_set'],
+            },
+          ],
+        },
+      ],
+    })
+
+    render(
+      <WrappedStory
+        data={data}
+        mode="live_sets"
+        includeFeatured={false}
+        onToggleIncludeFeatured={onToggleFeatured}
+      />,
+    )
+
+    // Initially shows only top 5 artists; #6 is hidden until expanded
+    expect(screen.getByText('Artist 5')).toBeInTheDocument()
+    expect(screen.queryByText('Artist 6')).not.toBeInTheDocument()
+
+    const expandBtn = screen.getByRole('button', { name: /\+ Expand to top 12/i })
+    fireEvent.click(expandBtn)
+    expect(screen.getByText('Artist 6')).toBeInTheDocument()
+    expect(screen.getByText('Artist 12')).toBeInTheDocument()
+
+    const collapseBtn = screen.getByRole('button', { name: /Show top 5/i })
+    fireEvent.click(collapseBtn)
+    expect(screen.queryByText('Artist 6')).not.toBeInTheDocument()
+
+    // Drill into song remix breakdown
+    expect(screen.queryByText('Luca Lush Remix')).not.toBeInTheDocument()
+    const remixBtn = screen.getByRole('button', { name: /3 versions · 2 remixes/i })
+    fireEvent.click(remixBtn)
+    expect(screen.getByText('Skrillex Remix')).toBeInTheDocument()
+    expect(screen.getByText('Master')).toBeInTheDocument()
+    expect(screen.getByText('Original')).toBeInTheDocument()
+    expect(screen.getByText('Luca Lush Remix')).toBeInTheDocument()
+
+    // Toggle featured artists checkbox
+    const featuredCheckbox = screen.getByRole('checkbox', {
+      name: /Include featured & secondary artists/i,
+    })
+    expect(featuredCheckbox).not.toBeChecked()
+    fireEvent.click(featuredCheckbox)
+    expect(onToggleFeatured).toHaveBeenCalledWith(true)
   })
 })

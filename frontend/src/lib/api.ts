@@ -85,14 +85,20 @@ export async function fetchWrapped(
   mode: Mode,
   signal?: AbortSignal,
   year?: number,
+  includeFeatured = false,
 ): Promise<WrappedResponse> {
-  const query =
-    year !== undefined
-      ? `mode=${encodeURIComponent(mode)}&year=${encodeURIComponent(String(year))}`
-      : `mode=${encodeURIComponent(mode)}`
-  return requestJson<WrappedResponse>(`/api/wrapped?${query}`, 'Failed to load wrapped stats', {
-    signal,
-  })
+  const params = new URLSearchParams({ mode })
+  if (year !== undefined) {
+    params.set('year', String(year))
+  }
+  if (includeFeatured) {
+    params.set('include_featured', 'true')
+  }
+  return requestJson<WrappedResponse>(
+    `/api/wrapped?${params.toString()}`,
+    'Failed to load wrapped stats',
+    { signal },
+  )
 }
 
 export async function fetchStatus(signal?: AbortSignal): Promise<DataStatusResponse> {
