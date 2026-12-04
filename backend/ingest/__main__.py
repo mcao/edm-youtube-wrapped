@@ -96,6 +96,12 @@ from ingest.spotify_pipeline import (  # noqa: E402
     ),
 )
 @click.option(
+    "--web-tracklists",
+    is_flag=True,
+    default=False,
+    help="Use Gemini Google Search grounding to find tracklists for 0-track live sets",
+)
+@click.option(
     "--match-tracks",
     is_flag=True,
     default=False,
@@ -143,6 +149,7 @@ def main(
     offline: bool,
     reclassify: bool,
     reparse_sets: bool,
+    web_tracklists: bool,
     match_tracks: bool,
     review_matches: bool,
     approve_match_id: int | None,
@@ -198,9 +205,10 @@ def main(
         and not spotify_requested
         and not reclassify
         and not reparse_sets
+        and not web_tracklists
     )
 
-    # YouTube runs on --fixture, explicit --input, --reclassify/--reparse-sets,
+    # YouTube runs on --fixture, explicit --input, --reclassify/--reparse-sets/--web-tracklists,
     # WATCH_HISTORY_PATH env, or when neither Spotify-only nor standalone --match-tracks
     # was requested and the default file exists.
     run_youtube = (
@@ -210,6 +218,7 @@ def main(
             or input_path is not None
             or reclassify
             or reparse_sets
+            or web_tracklists
             or (not spotify_requested and (env_history_set or default_history.exists()))
         )
     )
@@ -235,7 +244,7 @@ def main(
 
     target_db = db_path if db_path is not None else resolve_default_db_path()
     db_maintenance_only = (
-        (reclassify or reparse_sets)
+        (reclassify or reparse_sets or web_tracklists)
         and not fixture
         and input_path is None
         and not env_history_set
@@ -278,6 +287,7 @@ def main(
             use_fixture=fixture,
             reclassify=reclassify,
             reparse_sets=reparse_sets,
+            web_tracklists=web_tracklists,
         )
         result["youtube"] = yt_stats
 

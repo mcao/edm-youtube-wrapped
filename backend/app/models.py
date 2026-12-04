@@ -125,3 +125,24 @@ class ImportResponse(BaseModel):
     year: int
     stats: dict[str, Any] = Field(default_factory=dict)
     matches: MatchSummary = Field(default_factory=MatchSummary)
+
+
+class MissingTracklistSet(BaseModel):
+    video_id: str
+    title: str
+    channel_title: str | None = None
+    listen_count: int = 0
+    total_seconds: int = 0
+
+
+class PasteTracklistRequest(BaseModel):
+    tracklist_text: str = Field(..., min_length=1, max_length=50000)
+    use_gemini: bool = True
+
+
+class PasteTracklistResponse(BaseModel):
+    ok: bool = True
+    video_id: str
+    tracks_saved: int
+    performing_djs: list[str] = Field(default_factory=list)
+    genres_written: int = 0

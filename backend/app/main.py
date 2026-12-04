@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 import logging
 import os
@@ -18,7 +19,10 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+import httpx
 
+from ingest.gemini import create_genai_client, parse_live_set
+from ingest.genres import fetch_artist_tags
 from ingest.match_tracks import (
     AUTO_LINK_THRESHOLD,
     PROVISIONAL_THRESHOLD,
@@ -28,6 +32,7 @@ from ingest.parse_spotify import is_spotify_history_filename
 from ingest.pipeline import run_ingest
 from ingest.spotify_pipeline import run_spotify_ingest
 
+from .artist_credits import collect_genre_lookup_artists
 from .db import (
     available_modes,
     available_years,
@@ -37,7 +42,16 @@ from .db import (
     get_connection,
     init_db,
 )
-from .models import DataStatusResponse, ImportResponse, MatchSummary, Mode, WrappedResponse
+from .models import (
+    DataStatusResponse,
+    ImportResponse,
+    MatchSummary,
+    MissingTracklistSet,
+    Mode,
+    PasteTracklistRequest,
+    PasteTracklistResponse,
+    WrappedResponse,
+)
 from .stats import build_wrapped
 
 logger = logging.getLogger(__name__)
@@ -606,3 +620,305 @@ async def import_youtube(
         stats=stats,
         matches=MatchSummary(**matches),
     )
+
+
+@app.get("/api/sets/missing-tracklists", response_model=list[MissingTracklistSet])
+def missing_tracklists(
+    conn: sqlite3.Connection | None = Depends(get_optional_db),
+) -> list[MissingTracklistSet]:
+    if conn is None:
+        return []
+    try:
+        rows = conn.execute(
+            """
+            SELECT
+                v.video_id,
+                v.title,
+                v.channel_title,
+                COUNT(l.id) AS listen_count,
+                COALESCE(SUM(l.estimated_seconds), 0) AS total_seconds
+            FROM videos v
+            LEFT JOIN listens l ON l.video_id = v.video_id
+            WHERE v.classification = 'live_set'
+              AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.video_id = v.video_id)
+            GROUP BY v.video_id, v.title, v.channel_title
+            ORDER BY listen_count DESC, total_seconds DESC, v.title ASC
+            """
+        ).fetchall()
+    except sqlite3.Error as exc:
+        logger.exception(
+            "Database error in /api/sets/missing-tracklists (%s): %s",
+            type(exc).__name__,
+            exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database temporarily unavailable.",
+        ) from exc
+
+    return [
+        MissingTracklistSet(
+            video_id=row["video_id"],
+            title=row["title"] or "",
+            channel_title=row["channel_title"],
+            listen_count=int(row["listen_count"] or 0),
+            total_seconds=int(row["total_seconds"] or 0),
+        )
+        for row in rows
+    ]
+
+
+def _enrich_pasted_track_genres(
+    target: Path,
+    raw_artists: list[str],
+    *,
+    gemini_key: str,
+) -> int:
+    """Lookup genres for newly discovered split solo/duo artists, reusing DB caches."""
+    with get_connection(target) as conn:
+        known_genre_artists = {
+            (r["artist"] or "").strip().lower()
+            for r in conn.execute("SELECT DISTINCT artist FROM genres")
+            if r["artist"]
+        }
+        negative_cached_artists = {
+            (r["artist_key"] or "").strip().lower()
+            for r in conn.execute("SELECT artist_key FROM artist_genre_lookups")
+            if r["artist_key"]
+        }
+
+    pending_artists = collect_genre_lookup_artists(
+        raw_artists,
+        known_genre_artists | negative_cached_artists,
+    )
+    if not pending_artists:
+        return 0
+
+    genai_client = None
+    try:
+        genai_client = create_genai_client(gemini_key)
+    except Exception as exc:
+        logger.warning(
+            "Failed to initialize Gemini client for pasted-tracklist genres (%s: %s)",
+            type(exc).__name__,
+            exc,
+        )
+
+    genres_written = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with httpx.Client(timeout=30.0) as http_client:
+        for artist in pending_artists:
+            artist_key = artist.strip().lower()
+            lookup_status: dict[str, bool] = {"ok": True}
+            tags = fetch_artist_tags(
+                artist,
+                client=http_client,
+                gemini_api_key=gemini_key,
+                use_gemini=True,
+                gemini_client=genai_client,
+                status=lookup_status,
+            )
+            if not tags:
+                if lookup_status.get("ok"):
+                    with get_connection(target) as conn:
+                        conn.execute(
+                            """
+                            INSERT INTO artist_genre_lookups (artist_key, looked_up_at)
+                            VALUES (?, ?)
+                            ON CONFLICT(artist_key) DO UPDATE SET
+                                looked_up_at=excluded.looked_up_at
+                            """,
+                            (artist_key, now_iso),
+                        )
+                continue
+
+            with get_connection(target) as conn:
+                conn.execute(
+                    "DELETE FROM artist_genre_lookups WHERE artist_key = ?",
+                    (artist_key,),
+                )
+                for tag, weight in tags[:8]:
+                    conn.execute(
+                        """
+                        INSERT INTO genres (artist, track_title, tag, weight)
+                        VALUES (?, '', ?, ?)
+                        ON CONFLICT(artist, track_title, tag) DO UPDATE SET
+                            weight=excluded.weight
+                        """,
+                        (artist, tag, weight),
+                    )
+                    genres_written += 1
+
+    return genres_written
+
+
+def _save_pasted_tracklist(
+    target: Path,
+    video_id: str,
+    tracklist_text: str,
+    *,
+    use_gemini: bool,
+) -> PasteTracklistResponse:
+    cleaned_text = tracklist_text.strip()
+    if not cleaned_text:
+        raise HTTPException(
+            status_code=400,
+            detail="Tracklist text must not be empty.",
+        )
+
+    if not target.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="wrapped.db not found. Run ingest first (see README).",
+        )
+
+    init_db(target)
+    with get_connection(target) as conn:
+        video_row = conn.execute(
+            """
+            SELECT video_id, title, description, event_name, performing_djs_json
+            FROM videos
+            WHERE video_id = ?
+            """,
+            (video_id,),
+        ).fetchone()
+
+    if video_row is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Video not found: {video_id}",
+        )
+
+    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    should_use_gemini = bool(use_gemini and gemini_key)
+
+    parsed = parse_live_set(
+        title=video_row["title"] or "",
+        description=video_row["description"] or "",
+        timestamp_text=cleaned_text,
+        api_key=gemini_key if should_use_gemini else None,
+        use_gemini=should_use_gemini,
+        video_id=video_id,
+    )
+    parsed_tracks = parsed.get("tracks") or []
+    if not parsed_tracks:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not parse any tracks from the provided tracklist text.",
+        )
+
+    existing_djs: list[str] = []
+    raw_existing_djs = video_row["performing_djs_json"]
+    if raw_existing_djs:
+        try:
+            loaded = json.loads(raw_existing_djs)
+            if isinstance(loaded, list):
+                existing_djs = [str(d).strip() for d in loaded if str(d).strip()]
+        except json.JSONDecodeError:
+            existing_djs = []
+
+    parsed_djs = [
+        d.strip()
+        for d in (parsed.get("performing_djs") or [])
+        if isinstance(d, str) and d.strip()
+    ]
+    has_meaningful_parsed_djs = bool(parsed_djs) and not (
+        len(parsed_djs) == 1 and parsed_djs[0].lower() == "unknown"
+    )
+    final_djs = parsed_djs if has_meaningful_parsed_djs else existing_djs
+
+    parsed_event = (parsed.get("event_name") or "").strip()
+    final_event_name = parsed_event or video_row["event_name"]
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    with get_connection(target) as conn:
+        conn.execute("DELETE FROM tracks WHERE video_id = ?", (video_id,))
+        for track in parsed_tracks:
+            conn.execute(
+                """
+                INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(video_id, start_seconds, artist, title) DO UPDATE SET
+                    remix_artist=excluded.remix_artist
+                """,
+                (
+                    video_id,
+                    int(track.get("start_seconds") or 0),
+                    (track.get("artist") or "Unknown").strip(),
+                    (track.get("title") or "Unknown").strip(),
+                    track.get("remix_artist"),
+                ),
+            )
+        tracks_saved = _safe_scalar_int(
+            conn,
+            "SELECT COUNT(*) FROM tracks WHERE video_id = ?",
+            (video_id,),
+        )
+        conn.execute(
+            """
+            UPDATE videos
+            SET performing_djs_json = ?,
+                event_name = ?,
+                gemini_fetched = 1,
+                enriched_at = ?
+            WHERE video_id = ?
+            """,
+            (
+                json.dumps(final_djs),
+                final_event_name,
+                now_iso,
+                video_id,
+            ),
+        )
+        has_spotify_listens = count_spotify_listens(conn) > 0
+
+    genres_written = 0
+    if should_use_gemini:
+        raw_artists = [
+            (track.get("artist") or "").strip()
+            for track in parsed_tracks
+            if (track.get("artist") or "").strip()
+        ]
+        genres_written = _enrich_pasted_track_genres(
+            target,
+            raw_artists,
+            gemini_key=gemini_key,
+        )
+
+    if has_spotify_listens:
+        match_youtube_spotify_tracks(db_path=target)
+
+    return PasteTracklistResponse(
+        ok=True,
+        video_id=video_id,
+        tracks_saved=tracks_saved,
+        performing_djs=final_djs,
+        genres_written=genres_written,
+    )
+
+
+@app.post("/api/sets/{video_id}/tracklist", response_model=PasteTracklistResponse)
+async def paste_set_tracklist(
+    video_id: str,
+    payload: PasteTracklistRequest,
+) -> PasteTracklistResponse:
+    target = db_path()
+    try:
+        return await run_in_threadpool(
+            _save_pasted_tracklist,
+            target,
+            video_id,
+            payload.tracklist_text,
+            use_gemini=payload.use_gemini,
+        )
+    except sqlite3.Error as exc:
+        logger.exception(
+            "Database error in POST /api/sets/%s/tracklist (%s): %s",
+            video_id,
+            type(exc).__name__,
+            exc,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database temporarily unavailable.",
+        ) from exc

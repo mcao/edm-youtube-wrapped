@@ -107,6 +107,7 @@ API:
 - `GET /api/status` — DB counts (`youtube_listens`, `live_sets`, `yt_music_songs`, `spotify_listens`, `spotify_tracks`, `matched_recordings`, `provisional_matches`), `available_modes`, `available_years`, and last ingest timestamps
 - `GET /api/wrapped?mode=live_sets|combined|spotify|all&year=YYYY` — optional `year` filter (e.g. `?year=2025`); `mode=all` merges YouTube + Spotify plays only for high-confidence (`>= 0.90`) or manually approved recordings
 - `POST /api/import/spotify` & `POST /api/import/youtube` — multipart upload (`file` `.json`/`.zip`, max 50 MB, zip-slip safe, plus optional `year` and `offline`) that ingests into `wrapped.db` and runs cross-platform track matching when both sources exist
+- `GET /api/sets/missing-tracklists` & `POST /api/sets/{video_id}/tracklist` — list live sets with 0 parsed tracks and paste/save a manual tracklist (with optional Gemini parsing, split-artist genre enrichment, and Spotify track matching)
 
 ### 2. Frontend
 
@@ -197,6 +198,9 @@ python -m ingest --review-matches
 python -m ingest --approve-match <LINK_ID>
 python -m ingest --reject-match <LINK_ID>
 
+# Use Gemini Google Search grounding to find tracklists for 0-track live sets
+python -m ingest --web-tracklists
+
 # Force offline heuristics even if keys exist
 python -m ingest --input ../data/watch-history.json --offline
 ```
@@ -204,14 +208,14 @@ python -m ingest --input ../data/watch-history.json --offline
 ### Pipeline behavior
 
 1. Load `watch-history.json`, keep **2026** entries, estimate listen duration from consecutive timestamp deltas, drop listens estimated **&lt; 45s**
-2. YouTube Data API — unique video IDs → snippet + contentDetails + top comments (cached in SQLite)
+2. YouTube Data API — unique video IDs → snippet + contentDetails + top 100 comments (cached in SQLite)
 3. Classify (no extra API calls — uses Takeout header/URL + existing `videos.list` snippet fields):
    - `live_set` — duration **&gt; 25m** AND title/description matches live set / festival / mix keywords (**wins first**)
    - `yt_music` (song-like) — duration **&lt; 12m** AND any of:
      - Takeout header `YouTube Music` / `music.youtube.com` URL
      - `snippet.categoryId == 10` (Music) from the existing videos fetch
      - strong channel heuristics: `*VEVO` or `* - Topic`
-4. Live sets — timestamps from description (or highest-timestamp top comment) → Gemini structured parse (`performing_djs`, `event_name`, `tracks`)
+4. Live sets — timestamps from description (or highest-timestamp top comment; optionally falling back to Gemini Google Search grounding with `--web-tracklists`) → Gemini structured parse (`performing_djs`, `event_name`, `tracks`)
 5. Genres — **MusicBrainz** artist `genres`+`tags` (normalized via `GENRE_ALIASES`); if empty/weak (&lt;2 tags), **Gemini** allowlist classify; else fixture offline
 6. Persist everything in `wrapped.db`; re-runs **skip** already-fetched YouTube / Gemini / genre work
 
