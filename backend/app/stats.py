@@ -36,7 +36,142 @@ def _parse_djs(raw: str | None) -> list[str]:
     return []
 
 
+def _genre_slices(
+    conn: sqlite3.Connection, artist_play_counts: dict[str, int]
+) -> list[GenreSlice]:
+    genre_weights: dict[str, float] = defaultdict(float)
+    for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres"):
+        artist_key = (g["artist"] or "").lower()
+        if artist_key not in artist_play_counts:
+            continue
+        weight = float(g["weight"] or 1.0) * artist_play_counts[artist_key]
+        genre_weights[g["tag"]] += weight
+
+    total_w = sum(genre_weights.values()) or 1.0
+    return sorted(
+        [
+            GenreSlice(genre=name, weight=round(w, 2), share=round(w / total_w, 4))
+            for name, w in genre_weights.items()
+        ],
+        key=lambda g: g.weight,
+        reverse=True,
+    )[:12]
+
+
+def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
+    summary_row = conn.execute(
+        """
+        SELECT
+            COALESCE(SUM(l.duration_seconds), 0) AS total_seconds,
+            COUNT(l.id) AS total_listens,
+            COUNT(DISTINCT l.spotify_track_id) AS tracks_played
+        FROM spotify_listens l
+        """
+    ).fetchone()
+
+    total_seconds = int(summary_row["total_seconds"] or 0)
+    total_listens = int(summary_row["total_listens"] or 0)
+    tracks_played = int(summary_row["tracks_played"] or 0)
+
+    song_rows = conn.execute(
+        """
+        SELECT
+            t.artist_name AS artist,
+            t.track_name AS title,
+            t.remix_artist,
+            COUNT(l.id) AS play_count,
+            SUM(l.duration_seconds) AS total_seconds
+        FROM spotify_listens l
+        JOIN spotify_tracks t ON t.spotify_track_id = l.spotify_track_id
+        GROUP BY t.artist_name, t.track_name, t.remix_artist
+        """
+    ).fetchall()
+
+    song_agg: dict[tuple[str, str, str | None], dict] = {}
+    artist_agg: dict[str, dict] = {}
+
+    for row in song_rows:
+        artist = (row["artist"] or "Unknown").strip()
+        title = (row["title"] or "Unknown").strip()
+        remix = row["remix_artist"]
+        key = (artist.lower(), title.lower(), (remix or "").lower() or None)
+        bucket = song_agg.setdefault(
+            key,
+            {
+                "artist": artist,
+                "title": title,
+                "remix_artist": remix,
+                "play_count": 0,
+                "total_seconds": 0,
+            },
+        )
+        bucket["play_count"] += int(row["play_count"] or 0)
+        bucket["total_seconds"] += int(row["total_seconds"] or 0)
+
+        ab = artist_agg.setdefault(
+            artist.lower(),
+            {"name": artist, "play_count": 0, "total_seconds": 0},
+        )
+        ab["play_count"] += int(row["play_count"] or 0)
+        ab["total_seconds"] += int(row["total_seconds"] or 0)
+
+    summary = SummaryStats(
+        mode="spotify",
+        total_hours=round(total_seconds / 3600, 1),
+        total_listens=total_listens,
+        sets_played=0,
+        tracks_played=tracks_played or len(song_agg),
+        unique_artists=len(artist_agg),
+        unique_songs=len(song_agg),
+    )
+
+    top_artists = sorted(
+        [
+            TopArtist(
+                name=data["name"],
+                play_count=data["play_count"],
+                total_seconds=data["total_seconds"],
+                sources=["spotify"],
+            )
+            for data in artist_agg.values()
+        ],
+        key=lambda a: (a.play_count, a.total_seconds),
+        reverse=True,
+    )[:10]
+
+    top_songs = sorted(
+        [
+            TopSong(
+                artist=data["artist"],
+                title=data["title"],
+                remix_artist=data["remix_artist"],
+                play_count=data["play_count"],
+                total_seconds=data["total_seconds"],
+                badge="spotify",
+            )
+            for data in song_agg.values()
+        ],
+        key=lambda s: (s.play_count, s.total_seconds),
+        reverse=True,
+    )[:10]
+
+    artist_names = {a["name"].lower(): a["play_count"] for a in artist_agg.values()}
+    top_genres = _genre_slices(conn, artist_names)
+
+    return WrappedResponse(
+        summary=summary,
+        top_sets=[],
+        top_djs=[],
+        top_artists=top_artists,
+        top_songs=top_songs,
+        top_genres=top_genres,
+    )
+
+
 def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
+    if mode == "spotify":
+        return _build_spotify_wrapped(conn)
+
     where, params = _mode_clause(mode)
 
     summary_row = conn.execute(
@@ -252,25 +387,8 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         reverse=True,
     )[:10]
 
-    # Genre weights: join genres to listened artists (and optional track titles)
-    genre_weights: dict[str, float] = defaultdict(float)
     artist_names = {a["name"].lower(): a["play_count"] for a in artist_agg.values()}
-    for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres"):
-        artist_key = (g["artist"] or "").lower()
-        if artist_key not in artist_names:
-            continue
-        weight = float(g["weight"] or 1.0) * artist_names[artist_key]
-        genre_weights[g["tag"]] += weight
-
-    total_w = sum(genre_weights.values()) or 1.0
-    top_genres = sorted(
-        [
-            GenreSlice(genre=name, weight=round(w, 2), share=round(w / total_w, 4))
-            for name, w in genre_weights.items()
-        ],
-        key=lambda g: g.weight,
-        reverse=True,
-    )[:12]
+    top_genres = _genre_slices(conn, artist_names)
 
     return WrappedResponse(
         summary=summary,

@@ -1,25 +1,31 @@
 import { motion } from 'framer-motion'
 import type { Mode } from '../lib/types'
 
-const OPTIONS: { id: Mode; label: string }[] = [
+const ALL_OPTIONS: { id: Mode; label: string }[] = [
   { id: 'live_sets', label: 'YouTube Live Sets Only' },
   { id: 'combined', label: 'Live Sets + Songs' },
+  { id: 'spotify', label: 'Spotify' },
 ]
 
 export function ModeToggle({
   mode,
   onChange,
+  availableModes,
 }: {
   mode: Mode
   onChange: (mode: Mode) => void
+  availableModes: Mode[]
 }) {
+  const options = ALL_OPTIONS.filter((opt) => availableModes.includes(opt.id))
+  if (options.length === 0) return null
+
   return (
     <div
       role="tablist"
       aria-label="Listening mode"
-      className="relative flex w-full max-w-xl rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-md"
+      className="relative flex w-full max-w-2xl rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-md"
     >
-      {OPTIONS.map((opt) => {
+      {options.map((opt) => {
         const active = mode === opt.id
         return (
           <button
@@ -27,7 +33,7 @@ export function ModeToggle({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.id)}
-            className={`relative z-10 flex-1 rounded-full px-3 py-2.5 text-center text-xs font-semibold tracking-wide transition-colors sm:text-sm ${
+            className={`relative z-10 flex-1 rounded-full px-2 py-2.5 text-center text-[11px] font-semibold tracking-wide transition-colors sm:px-3 sm:text-sm ${
               active ? 'text-ink' : 'text-fog hover:text-paper'
             }`}
           >

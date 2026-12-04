@@ -1,4 +1,4 @@
-import { badgeLabel, formatHours, formatPlays } from './format'
+import { badgeLabel, formatHours, formatPlays, modeLabel } from './format'
 import type { Mode, WrappedResponse } from './types'
 
 export type StorySlideKind =
@@ -23,17 +23,16 @@ export interface StorySlide {
   footnote?: string
 }
 
-function modeLabel(mode: Mode): string {
-  return mode === 'live_sets' ? 'Live sets only' : 'Live sets + YT Music'
-}
-
 export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[] {
   const { summary } = data
+  const isSpotify = mode === 'spotify'
   const slides: StorySlide[] = [
     {
       id: 'cover',
       kind: 'cover',
-      eyebrow: 'Year in review · EDM · YouTube',
+      eyebrow: isSpotify
+        ? 'Year in review · EDM · Spotify'
+        : 'Year in review · EDM · YouTube',
       title: '2026 Music Wrapped',
       accent: modeLabel(mode),
       footnote: 'Share your booth year',
@@ -45,13 +44,18 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       title: 'Hours in the booth',
       accent: formatHours(summary.total_hours),
       lines: ['hours listened'],
-      stats: [
-        { label: 'sets played', value: String(summary.sets_played) },
-        {
-          label: mode === 'combined' ? 'tracks in rotation' : 'tracks from setlists',
-          value: String(summary.tracks_played),
-        },
-      ],
+      stats: isSpotify
+        ? [
+            { label: 'plays kept', value: String(summary.total_listens) },
+            { label: 'tracks streamed', value: String(summary.tracks_played) },
+          ]
+        : [
+            { label: 'sets played', value: String(summary.sets_played) },
+            {
+              label: mode === 'combined' ? 'tracks in rotation' : 'tracks from setlists',
+              value: String(summary.tracks_played),
+            },
+          ],
     },
   ]
 
@@ -132,7 +136,9 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     title: '2026 in one hit',
     stats: [
       { label: 'hours', value: formatHours(summary.total_hours) },
-      { label: 'sets', value: String(summary.sets_played) },
+      ...(isSpotify
+        ? [{ label: 'plays', value: String(summary.total_listens) }]
+        : [{ label: 'sets', value: String(summary.sets_played) }]),
       { label: 'artists', value: String(summary.unique_artists) },
       { label: 'songs', value: String(summary.unique_songs) },
     ],

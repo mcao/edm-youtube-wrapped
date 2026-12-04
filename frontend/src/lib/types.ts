@@ -1,4 +1,5 @@
-export type Mode = 'live_sets' | 'combined'
+export type Mode = 'live_sets' | 'combined' | 'spotify'
+export type SongBadge = 'live_sets' | 'yt_music' | 'both' | 'spotify'
 
 export interface SummaryStats {
   mode: Mode
@@ -41,7 +42,7 @@ export interface TopSong {
   remix_artist: string | null
   play_count: number
   total_seconds: number
-  badge: 'live_sets' | 'yt_music' | 'both'
+  badge: SongBadge
 }
 
 export interface GenreSlice {
@@ -57,4 +58,13 @@ export interface WrappedResponse {
   top_artists: TopArtist[]
   top_songs: TopSong[]
   top_genres: GenreSlice[]
+}
+
+export interface HealthResponse {
+  ok: boolean
+  db_path: string
+  db_exists: boolean
+  listen_count: number
+  spotify_listen_count: number
+  available_modes: Mode[]
 }

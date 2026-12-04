@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Mode = Literal["live_sets", "combined"]
+Mode = Literal["live_sets", "combined", "spotify"]
+SongBadge = Literal["live_sets", "yt_music", "both", "spotify"]
 
 
 class SummaryStats(BaseModel):
@@ -50,7 +51,7 @@ class TopSong(BaseModel):
     remix_artist: str | None = None
     play_count: int
     total_seconds: int
-    badge: Literal["live_sets", "yt_music", "both"]
+    badge: SongBadge
 
 
 class GenreSlice(BaseModel):
