@@ -1,0 +1,105 @@
+"""SQLite helpers for wrapped.db."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_DB_PATH = REPO_ROOT / "wrapped.db"
+
+
+def db_path() -> Path:
+    override = os.getenv("WRAPPED_DB_PATH")
+    if override:
+        return Path(override).expanduser().resolve()
+    return DEFAULT_DB_PATH
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection:
+    target = path or db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(target))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+@contextmanager
+def get_connection(path: Path | None = None) -> Iterator[sqlite3.Connection]:
+    conn = connect(path)
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS videos (
+    video_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    channel_title TEXT,
+    duration_seconds INTEGER,
+    thumbnail_url TEXT,
+    classification TEXT NOT NULL CHECK (classification IN ('live_set', 'yt_music', 'other')),
+    event_name TEXT,
+    performing_djs_json TEXT,
+    enriched_at TEXT,
+    youtube_fetched INTEGER NOT NULL DEFAULT 0,
+    gemini_fetched INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS listens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL REFERENCES videos(video_id),
+    listened_at TEXT NOT NULL,
+    estimated_seconds INTEGER NOT NULL,
+    source_header TEXT,
+    UNIQUE(video_id, listened_at)
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL REFERENCES videos(video_id),
+    start_seconds INTEGER NOT NULL DEFAULT 0,
+    artist TEXT NOT NULL,
+    title TEXT NOT NULL,
+    remix_artist TEXT,
+    UNIQUE(video_id, start_seconds, artist, title)
+);
+
+CREATE TABLE IF NOT EXISTS genres (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    artist TEXT NOT NULL,
+    track_title TEXT,
+    tag TEXT NOT NULL,
+    weight REAL NOT NULL DEFAULT 1.0,
+    UNIQUE(artist, track_title, tag)
+);
+
+CREATE TABLE IF NOT EXISTS comments_cache (
+    video_id TEXT PRIMARY KEY,
+    comments_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def init_db(path: Path | None = None) -> Path:
+    target = path or db_path()
+    with get_connection(target) as conn:
+        conn.executescript(SCHEMA_SQL)
+    return target

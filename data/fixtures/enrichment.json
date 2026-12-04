@@ -1,0 +1,227 @@
+{
+  "videos": {
+    "LiveSet001a": {
+      "title": "Charlotte de Witte @ Awakenings Festival 2026",
+      "description": "Full techno live set from Awakenings Festival.\n\n00:00 Charlotte de Witte - Rave The Planet\n08:12 Amelie Lens - Force\n16:40 Reinier Zonneveld - Things We Might Have Said\n25:05 Charlotte de Witte - High Tonight\n34:20 Alignment - Shadowman\n42:55 I Hate Models - Daydream\n51:30 Charlotte de Witte - Formula (Live Edit)",
+      "channel_title": "Awakenings",
+      "duration_seconds": 5400,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["Charlotte de Witte"],
+        "event_name": "Awakenings Festival 2026",
+        "tracks": [
+          {"start_seconds": 0, "artist": "Charlotte de Witte", "title": "Rave The Planet", "remix_artist": null},
+          {"start_seconds": 492, "artist": "Amelie Lens", "title": "Force", "remix_artist": null},
+          {"start_seconds": 1000, "artist": "Reinier Zonneveld", "title": "Things We Might Have Said", "remix_artist": null},
+          {"start_seconds": 1505, "artist": "Charlotte de Witte", "title": "High Tonight", "remix_artist": null},
+          {"start_seconds": 2060, "artist": "Alignment", "title": "Shadowman", "remix_artist": null},
+          {"start_seconds": 2575, "artist": "I Hate Models", "title": "Daydream", "remix_artist": null},
+          {"start_seconds": 3090, "artist": "Charlotte de Witte", "title": "Formula", "remix_artist": null}
+        ]
+      }
+    },
+    "LiveSet002b": {
+      "title": "Amelie Lens @ Tomorrowland 2026 Mainstage",
+      "description": "Amelie Lens live set Tomorrowland Mainstage.\n\n0:00 Amelie Lens - In My Mind\n7:30 Amelie Lens - Higher\n15:00 Reinier Zonneveld - Titan\n22:45 Amelie Lens - Follow\n31:10 Charlotte de Witte - Dopamine\n40:00 Amelie Lens - Exhale",
+      "channel_title": "Tomorrowland",
+      "duration_seconds": 4800,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["Amelie Lens"],
+        "event_name": "Tomorrowland 2026",
+        "tracks": [
+          {"start_seconds": 0, "artist": "Amelie Lens", "title": "In My Mind", "remix_artist": null},
+          {"start_seconds": 450, "artist": "Amelie Lens", "title": "Higher", "remix_artist": null},
+          {"start_seconds": 900, "artist": "Reinier Zonneveld", "title": "Titan", "remix_artist": null},
+          {"start_seconds": 1365, "artist": "Amelie Lens", "title": "Follow", "remix_artist": null},
+          {"start_seconds": 1870, "artist": "Charlotte de Witte", "title": "Dopamine", "remix_artist": null},
+          {"start_seconds": 2400, "artist": "Amelie Lens", "title": "Exhale", "remix_artist": null}
+        ]
+      }
+    },
+    "LiveSet003c": {
+      "title": "Sara Landry B2B Lilly Palmer - Ultra Music Festival 2026",
+      "description": "Hard techno takeover at Ultra.\n\n00:00 Sara Landry - Boy's Out\n09:20 Lilly Palmer - The Incident\n18:40 Sara Landry - Paradiso\n28:00 Lilly Palmer - Chaos\n37:15 Sara Landry - Ascend\n46:50 Lilly Palmer - Voltage",
+      "channel_title": "Ultra Music Festival",
+      "duration_seconds": 5100,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["Sara Landry", "Lilly Palmer"],
+        "event_name": "Ultra Music Festival 2026",
+        "tracks": [
+          {"start_seconds": 0, "artist": "Sara Landry", "title": "Boy's Out", "remix_artist": null},
+          {"start_seconds": 560, "artist": "Lilly Palmer", "title": "The Incident", "remix_artist": null},
+          {"start_seconds": 1120, "artist": "Sara Landry", "title": "Paradiso", "remix_artist": null},
+          {"start_seconds": 1680, "artist": "Lilly Palmer", "title": "Chaos", "remix_artist": null},
+          {"start_seconds": 2235, "artist": "Sara Landry", "title": "Ascend", "remix_artist": null},
+          {"start_seconds": 2810, "artist": "Lilly Palmer", "title": "Voltage", "remix_artist": null}
+        ]
+      }
+    },
+    "LiveSet004d": {
+      "title": "John Summit Live Set from EDC Las Vegas 2026",
+      "description": "John Summit closes Kinetic Field.\n\n0:00 John Summit - Where You Are\n6:45 John Summit - Human\n14:20 Dom Dolla - Saving Up\n21:50 John Summit - Shiver\n30:10 John Summit - Go Back (feat. Sub Focus)\n38:40 John Summit - La Danza",
+      "channel_title": "EDC Las Vegas",
+      "duration_seconds": 4500,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["John Summit"],
+        "event_name": "EDC Las Vegas 2026",
+        "tracks": [
+          {"start_seconds": 0, "artist": "John Summit", "title": "Where You Are", "remix_artist": null},
+          {"start_seconds": 405, "artist": "John Summit", "title": "Human", "remix_artist": null},
+          {"start_seconds": 860, "artist": "Dom Dolla", "title": "Saving Up", "remix_artist": null},
+          {"start_seconds": 1310, "artist": "John Summit", "title": "Shiver", "remix_artist": null},
+          {"start_seconds": 1810, "artist": "John Summit", "title": "Go Back", "remix_artist": "Sub Focus"},
+          {"start_seconds": 2320, "artist": "John Summit", "title": "La Danza", "remix_artist": null}
+        ]
+      }
+    },
+    "LiveSet005e": {
+      "title": "Dom Dolla Boiler Room Sydney 2026",
+      "description": "Dom Dolla Boiler Room live house set.\n\n00:00 Dom Dolla - Take It\n07:10 Dom Dolla - San Frandisco\n15:30 Dom Dolla - Saving Up\n23:45 Peggy Gou - (It Goes Like) Nanana (Dom Dolla Remix)\n32:20 Dom Dolla - Eat Your Man\n41:00 Dom Dolla - Defining Moments",
+      "channel_title": "Boiler Room",
+      "duration_seconds": 4200,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["Dom Dolla"],
+        "event_name": "Boiler Room Sydney 2026",
+        "tracks": [
+          {"start_seconds": 0, "artist": "Dom Dolla", "title": "Take It", "remix_artist": null},
+          {"start_seconds": 430, "artist": "Dom Dolla", "title": "San Frandisco", "remix_artist": null},
+          {"start_seconds": 930, "artist": "Dom Dolla", "title": "Saving Up", "remix_artist": null},
+          {"start_seconds": 1425, "artist": "Peggy Gou", "title": "(It Goes Like) Nanana", "remix_artist": "Dom Dolla"},
+          {"start_seconds": 1940, "artist": "Dom Dolla", "title": "Eat Your Man", "remix_artist": null},
+          {"start_seconds": 2460, "artist": "Dom Dolla", "title": "Defining Moments", "remix_artist": null}
+        ]
+      }
+    },
+    "LiveSet006f": {
+      "title": "Fred again.. Essential Mix 2026",
+      "description": "BBC Radio 1 Essential Mix.\n\n0:00 Fred again.. - Adrienne\n5:40 Fred again.. - Danielle (smile on my face)\n12:20 Four Tet - Baby\n18:50 Fred again.. - Rumble\n26:10 Skrillex & Fred again.. - A Tear in Space\n34:00 Fred again.. - Bleu (better with time)",
+      "channel_title": "BBC Radio 1",
+      "duration_seconds": 7200,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      "live_set_parse": {
+        "performing_djs": ["Fred again.."],
+        "event_name": "BBC Radio 1 Essential Mix",
+        "tracks": [
+          {"start_seconds": 0, "artist": "Fred again..", "title": "Adrienne", "remix_artist": null},
+          {"start_seconds": 340, "artist": "Fred again..", "title": "Danielle (smile on my face)", "remix_artist": null},
+          {"start_seconds": 740, "artist": "Four Tet", "title": "Baby", "remix_artist": null},
+          {"start_seconds": 1130, "artist": "Fred again..", "title": "Rumble", "remix_artist": null},
+          {"start_seconds": 1570, "artist": "Skrillex", "title": "A Tear in Space", "remix_artist": null},
+          {"start_seconds": 2040, "artist": "Fred again..", "title": "Bleu (better with time)", "remix_artist": null}
+        ]
+      }
+    },
+    "YtMusic01aa": {
+      "title": "Air Up There",
+      "description": "Official audio",
+      "channel_title": "John Summit",
+      "duration_seconds": 215,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "YtMusic02bb": {
+      "title": "Eat Your Man",
+      "description": "Official audio",
+      "channel_title": "Dom Dolla",
+      "duration_seconds": 198,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "YtMusic03cc": {
+      "title": "Saving Up",
+      "description": "Official audio",
+      "channel_title": "Dom Dolla",
+      "duration_seconds": 204,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "YtMusic04dd": {
+      "title": "Strange World",
+      "description": "Official audio",
+      "channel_title": "Sara Landry",
+      "duration_seconds": 231,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "YtMusic05ee": {
+      "title": "No Cap",
+      "description": "Official audio",
+      "channel_title": "Amelie Lens",
+      "duration_seconds": 189,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "OtherVid001": {
+      "title": "Random cooking vlog",
+      "description": "Pasta night",
+      "channel_title": "Kitchen Channel",
+      "duration_seconds": 720,
+      "thumbnail_url": null
+    }
+  },
+  "comments": {
+    "LiveSet001a": [
+      "Tracklist:\n00:00 Charlotte de Witte - Rave The Planet\n08:12 Amelie Lens - Force\n51:30 Charlotte de Witte - Formula"
+    ]
+  },
+  "genres": {
+    "Charlotte de Witte": [
+      {"tag": "techno", "weight": 100},
+      {"tag": "edm", "weight": 40},
+      {"tag": "electronic", "weight": 30}
+    ],
+    "Amelie Lens": [
+      {"tag": "techno", "weight": 100},
+      {"tag": "melodic techno", "weight": 35},
+      {"tag": "edm", "weight": 25}
+    ],
+    "Sara Landry": [
+      {"tag": "hard techno", "weight": 100},
+      {"tag": "techno", "weight": 70},
+      {"tag": "hardcore", "weight": 20}
+    ],
+    "Lilly Palmer": [
+      {"tag": "hard techno", "weight": 100},
+      {"tag": "techno", "weight": 60}
+    ],
+    "John Summit": [
+      {"tag": "tech house", "weight": 100},
+      {"tag": "house", "weight": 80},
+      {"tag": "edm", "weight": 50}
+    ],
+    "Dom Dolla": [
+      {"tag": "tech house", "weight": 100},
+      {"tag": "house", "weight": 90},
+      {"tag": "dance", "weight": 40}
+    ],
+    "Fred again..": [
+      {"tag": "electronic", "weight": 100},
+      {"tag": "garage", "weight": 60},
+      {"tag": "uk garage", "weight": 55},
+      {"tag": "house", "weight": 40}
+    ],
+    "Reinier Zonneveld": [
+      {"tag": "techno", "weight": 100},
+      {"tag": "melodic techno", "weight": 50}
+    ],
+    "Alignment": [
+      {"tag": "techno", "weight": 100}
+    ],
+    "I Hate Models": [
+      {"tag": "hard techno", "weight": 90},
+      {"tag": "techno", "weight": 80}
+    ],
+    "Peggy Gou": [
+      {"tag": "house", "weight": 100},
+      {"tag": "dance", "weight": 40}
+    ],
+    "Four Tet": [
+      {"tag": "electronic", "weight": 100},
+      {"tag": "ambient", "weight": 30}
+    ],
+    "Skrillex": [
+      {"tag": "dubstep", "weight": 80},
+      {"tag": "bass", "weight": 70},
+      {"tag": "edm", "weight": 60}
+    ]
+  }
+}

@@ -1,0 +1,122 @@
+"""Parse Google Takeout watch-history.json for a target year."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+MIN_LISTEN_SECONDS = 45
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+@dataclass
+class HistoryEntry:
+    video_id: str
+    title: str
+    title_url: str
+    listened_at: datetime
+    header: str
+    estimated_seconds: int
+
+
+def extract_video_id(url: str) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if "youtube.com" in parsed.netloc or "youtu.be" in parsed.netloc:
+        if parsed.path == "/watch":
+            qs = parse_qs(parsed.query)
+            vid = (qs.get("v") or [None])[0]
+            if vid and VIDEO_ID_RE.match(vid):
+                return vid
+        # youtu.be/<id>
+        if "youtu.be" in parsed.netloc:
+            candidate = parsed.path.lstrip("/").split("/")[0]
+            if VIDEO_ID_RE.match(candidate):
+                return candidate
+        # music.youtube.com/watch?v=
+        qs = parse_qs(parsed.query)
+        vid = (qs.get("v") or [None])[0]
+        if vid and VIDEO_ID_RE.match(vid):
+            return vid
+    return None
+
+
+def _parse_time(value: str) -> datetime | None:
+    if not value:
+        return None
+    # Takeout uses ISO-8601 with Z or offset
+    cleaned = value.replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(cleaned)
+    except ValueError:
+        return None
+
+
+def load_watch_history(path: Path, year: int = 2026) -> list[HistoryEntry]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, list):
+        raise ValueError("watch-history.json must be a JSON array")
+
+    interim: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        if item.get("products") and "YouTube" not in item.get("products", []):
+            # Keep entries without products (common) or with YouTube
+            pass
+        title_url = item.get("titleUrl") or item.get("titleUrl".lower()) or ""
+        video_id = extract_video_id(title_url)
+        if not video_id:
+            continue
+        ts = _parse_time(item.get("time") or "")
+        if not ts or ts.year != year:
+            continue
+        header = item.get("header") or ""
+        title = item.get("title") or ""
+        # Strip "Watched " prefix commonly present in Takeout
+        if title.startswith("Watched "):
+            title = title[len("Watched ") :]
+        interim.append(
+            {
+                "video_id": video_id,
+                "title": title,
+                "title_url": title_url,
+                "listened_at": ts,
+                "header": header,
+            }
+        )
+
+    # Sort ascending so deltas are consecutive watches in time
+    interim.sort(key=lambda x: x["listened_at"])
+
+    entries: list[HistoryEntry] = []
+    for i, item in enumerate(interim):
+        if i + 1 < len(interim):
+            delta = int(
+                (interim[i + 1]["listened_at"] - item["listened_at"]).total_seconds()
+            )
+        else:
+            # Last item: assume 3 minutes unless we know better later from duration
+            delta = 180
+        # Cap absurd gaps (user left tab open overnight)
+        if delta > 6 * 3600:
+            delta = 180
+        if delta < MIN_LISTEN_SECONDS:
+            continue
+        entries.append(
+            HistoryEntry(
+                video_id=item["video_id"],
+                title=item["title"],
+                title_url=item["title_url"],
+                listened_at=item["listened_at"],
+                header=item["header"],
+                estimated_seconds=delta,
+            )
+        )
+    return entries
