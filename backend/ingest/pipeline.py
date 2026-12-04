@@ -16,7 +16,7 @@ import httpx
 
 from app.db import get_connection, init_db
 from ingest.classify import classify_video
-from ingest.gemini import create_genai_client, parse_live_set
+from ingest.gemini import create_genai_client, fetch_grounded_tracklist, parse_live_set
 from ingest.genres import fetch_artist_tags, normalize_tags
 from ingest.parse_history import load_watch_history, resolve_listen_seconds
 from ingest.youtube import fetch_top_comments, fetch_videos, pick_timestamp_source
@@ -80,6 +80,7 @@ def run_ingest(
     use_fixture: bool = False,
     reclassify: bool = False,
     reparse_sets: bool = False,
+    web_tracklists: bool = False,
 ) -> dict[str, Any]:
     """
     Ingest watch history and enrich into wrapped.db.
@@ -91,6 +92,8 @@ def run_ingest(
       deduplicate case-variant genres
     - reparse_sets: re-run Gemini tracklist parsing on live_set videos even if
       gemini_fetched=1 (preserving existing data on failure and cached genres)
+    - web_tracklists: use Gemini Google Search grounding to find verified
+      tracklists for live_set videos that currently have 0 tracks
     """
     history_path: Path | None
     if use_fixture:
@@ -103,7 +106,7 @@ def run_ingest(
             history_path = resolve_watch_history_path(None)
         elif DEFAULT_INPUT.exists():
             history_path = DEFAULT_INPUT
-        elif reclassify or reparse_sets:
+        elif reclassify or reparse_sets or web_tracklists:
             # Maintenance mode against an existing DB without injecting fixtures
             history_path = None
         else:
@@ -201,6 +204,7 @@ def run_ingest(
         "unique_videos": len(unique_ids),
         "youtube_fetched": 0,
         "live_sets_parsed": 0,
+        "web_tracklists_found": 0,
         "genres_written": 0,
         "listens_upserted": 0,
         "reclassified": 0,
@@ -565,9 +569,29 @@ def run_ingest(
                     dict(r)
                     for r in conn.execute(
                         """
-                        SELECT video_id, title, description, gemini_fetched
+                        SELECT video_id, title, description, channel_title,
+                               performing_djs_json, event_name, gemini_fetched
                         FROM videos
                         WHERE classification = 'live_set'
+                        ORDER BY video_id
+                        """
+                    ).fetchall()
+                ]
+            elif web_tracklists:
+                live_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT video_id, title, description, channel_title,
+                               performing_djs_json, event_name, gemini_fetched
+                        FROM videos
+                        WHERE classification = 'live_set'
+                          AND (
+                              gemini_fetched = 0
+                              OR NOT EXISTS (
+                                  SELECT 1 FROM tracks t WHERE t.video_id = videos.video_id
+                              )
+                          )
                         ORDER BY video_id
                         """
                     ).fetchall()
@@ -577,7 +601,8 @@ def run_ingest(
                     dict(r)
                     for r in conn.execute(
                         """
-                        SELECT video_id, title, description, gemini_fetched
+                        SELECT video_id, title, description, channel_title,
+                               performing_djs_json, event_name, gemini_fetched
                         FROM videos
                         WHERE classification = 'live_set' AND gemini_fetched = 0
                         ORDER BY video_id
@@ -656,11 +681,39 @@ def run_ingest(
 
             # Prefer fixture-provided structured parse when running offline
             fixture_parse = (fixture_videos.get(vid) or {}).get("live_set_parse")
+            used_web_tracklist = False
             if offline and fixture_parse:
                 parsed = fixture_parse
                 gemini_ok = False
             else:
                 ts_source = pick_timestamp_source(row["description"] or "", comments)
+                if not ts_source and web_tracklists and not offline and gemini_key:
+                    logger.info(
+                        "[%d/%d] Searching web for tracklist: %s (%s)...",
+                        idx,
+                        total_sets,
+                        (row["title"] or "")[:72],
+                        vid,
+                    )
+                    grounded_text = fetch_grounded_tracklist(
+                        title=row["title"] or "",
+                        video_id=vid,
+                        channel_title=row.get("channel_title"),
+                        api_key=gemini_key,
+                        client=genai_client,
+                    )
+                    if grounded_text:
+                        ts_source = grounded_text
+                        used_web_tracklist = True
+                    elif row["gemini_fetched"] == 1:
+                        logger.info(
+                            "[%d/%d] No web tracklist found for %s; preserving existing metadata",
+                            idx,
+                            total_sets,
+                            vid,
+                        )
+                        continue
+
                 parsed = parse_live_set(
                     title=row["title"] or "",
                     description=row["description"] or "",
@@ -681,6 +734,18 @@ def run_ingest(
                 )
                 continue
 
+            parsed_djs = parsed.get("performing_djs") or []
+            if not parsed_djs and row["gemini_fetched"] == 1 and row.get("performing_djs_json"):
+                djs_json_to_save = row["performing_djs_json"]
+            else:
+                djs_json_to_save = json.dumps(parsed_djs)
+
+            parsed_event = (parsed.get("event_name") or "").strip()
+            if not parsed_event and row["gemini_fetched"] == 1 and row.get("event_name"):
+                event_name_to_save = row["event_name"]
+            else:
+                event_name_to_save = parsed_event or row["title"]
+
             with get_connection(target) as conn:
                 conn.execute(
                     """
@@ -692,8 +757,8 @@ def run_ingest(
                     WHERE video_id = ?
                     """,
                     (
-                        json.dumps(parsed.get("performing_djs") or []),
-                        parsed.get("event_name") or row["title"],
+                        djs_json_to_save,
+                        event_name_to_save,
                         1 if gemini_ok else 0,
                         _now(),
                         vid,
@@ -702,7 +767,8 @@ def run_ingest(
                 if gemini_ok:
                     # Replace prior offline/heuristic tracks with authoritative Gemini parse
                     conn.execute("DELETE FROM tracks WHERE video_id = ?", (vid,))
-                for track in parsed.get("tracks") or []:
+                parsed_tracks = parsed.get("tracks") or []
+                for track in parsed_tracks:
                     conn.execute(
                         """
                         INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
@@ -719,13 +785,15 @@ def run_ingest(
                         ),
                     )
             stats["live_sets_parsed"] += 1
+            if used_web_tracklist and parsed_tracks:
+                stats["web_tracklists_found"] += 1
             logger.info(
                 "[%d/%d] Saved %s: %d track(s), DJs=%s",
                 idx,
                 total_sets,
                 vid,
-                len(parsed.get("tracks") or []),
-                ", ".join(parsed.get("performing_djs") or []) or "none",
+                len(parsed_tracks),
+                ", ".join(parsed_djs) or "none",
             )
 
         # Phase 3: Genres (MusicBrainz → Gemini allowlist → fixture);

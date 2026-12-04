@@ -104,7 +104,7 @@ def fetch_top_comments(
     video_id: str,
     api_key: str,
     *,
-    max_results: int = 20,
+    max_results: int = 100,
     client: httpx.Client | None = None,
 ) -> list[str]:
     owns = client is None
