@@ -3,6 +3,7 @@ export type SongBadge = 'live_sets' | 'yt_music' | 'both' | 'spotify'
 
 export interface SummaryStats {
   mode: Mode
+  year?: number
   total_hours: number
   total_listens: number
   sets_played: number

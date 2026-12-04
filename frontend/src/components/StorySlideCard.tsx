@@ -1,3 +1,4 @@
+import { DEFAULT_WRAPPED_YEAR } from '../lib/format'
 import type { StorySlide } from '../lib/storySlides'
 
 /** Visual story card — 9:16 social frame, matches dashboard palette. */
@@ -5,10 +6,12 @@ export function StorySlideCard({
   slide,
   index,
   total,
+  year = DEFAULT_WRAPPED_YEAR,
 }: {
   slide: StorySlide
   index: number
   total: number
+  year?: number
 }) {
   return (
     <article
@@ -40,14 +43,14 @@ export function StorySlideCard({
         <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-fog">
           Music Wrapped
         </p>
-        <p className="text-[10px] font-medium text-fog/80">
+        <p className="text-[10px] font-medium text-fog">
           {index + 1}/{total}
         </p>
       </header>
 
       <div className="relative z-10 flex flex-1 flex-col justify-between px-6 pb-7 pt-10">
         <div>
-          <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-acid">
+          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-acid">
             {slide.eyebrow}
           </p>
           <h3 className="font-display text-[1.65rem] font-extrabold leading-[1.05] tracking-tight text-paper">
@@ -72,8 +75,8 @@ export function StorySlideCard({
 
           {slide.lines && slide.lines.length > 0 && (
             <ul className="mt-5 space-y-2">
-              {slide.lines.map((line) => (
-                <li key={line} className="text-sm text-fog sm:text-base">
+              {slide.lines.map((line, i) => (
+                <li key={`${line}-${i}`} className="text-sm text-fog sm:text-base">
                   {line}
                 </li>
               ))}
@@ -88,7 +91,7 @@ export function StorySlideCard({
             >
               {slide.stats.map((stat) => (
                 <div key={stat.label} className="border-l border-white/12 pl-3">
-                  <dt className="text-[11px] uppercase tracking-[0.16em] text-fog">{stat.label}</dt>
+                  <dt className="text-xs uppercase tracking-[0.16em] text-fog">{stat.label}</dt>
                   <dd className="mt-1 font-display text-3xl font-bold text-paper">{stat.value}</dd>
                 </div>
               ))}
@@ -99,13 +102,15 @@ export function StorySlideCard({
             <ol className="mt-8 space-y-3">
               {slide.ranks.map((row) => (
                 <li
-                  key={row.primary}
+                  key={`${row.rank}-${row.primary}`}
                   className="grid grid-cols-[2rem_1fr_auto] items-baseline gap-2 border-b border-white/10 pb-2"
                 >
                   <span className="font-display text-xl font-bold text-acid/90">
                     {String(row.rank).padStart(2, '0')}
                   </span>
-                  <span className="truncate text-sm font-semibold text-paper">{row.primary}</span>
+                  <span title={row.primary} className="truncate text-sm font-semibold text-paper">
+                    {row.primary}
+                  </span>
                   {row.secondary && (
                     <span className="text-xs text-fog">{row.secondary}</span>
                   )}
@@ -116,7 +121,7 @@ export function StorySlideCard({
         </div>
 
         <footer className="mt-8 flex items-end justify-between gap-3 border-t border-white/10 pt-4">
-          <p className="text-[11px] text-fog/80">{slide.footnote || 'EDM · YouTube · 2026'}</p>
+          <p className="text-xs text-fog">{slide.footnote || `EDM · YouTube · ${year}`}</p>
           <p className="font-display text-sm font-bold tracking-tight text-paper">
             Wrapped<span className="text-acid">.</span>
           </p>
