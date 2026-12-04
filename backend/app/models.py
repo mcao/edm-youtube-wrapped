@@ -61,6 +61,30 @@ class GenreSlice(BaseModel):
     share: float
 
 
+class TopFestival(BaseModel):
+    name: str
+    set_count: int
+    listen_count: int
+    total_seconds: int
+    djs: list[str] = Field(default_factory=list)
+
+
+class MonthlyListening(BaseModel):
+    month: str        # "YYYY-01" .. "YYYY-12"
+    label: str        # "Jan" .. "Dec"
+    hours: float      # rounded to 1 decimal
+    listen_count: int
+
+
+class ListeningRhythm(BaseModel):
+    peak_month: str | None = None          # full month name e.g. "July"
+    peak_month_hours: float = 0.0
+    peak_hour: int | None = None           # 0..23
+    peak_period: str | None = None         # "Late Night" (0-4), "Morning" (5-11), "Afternoon" (12-16), "Evening" (17-20), "Night Owl" (21-23)
+    peak_weekday: str | None = None        # "Monday" .. "Sunday"
+    active_days: int = 0                   # distinct YYYY-MM-DD days listened
+
+
 class WrappedResponse(BaseModel):
     summary: SummaryStats
     top_sets: list[TopSet]
@@ -68,3 +92,6 @@ class WrappedResponse(BaseModel):
     top_artists: list[TopArtist]
     top_songs: list[TopSong]
     top_genres: list[GenreSlice]
+    top_festivals: list[TopFestival] = Field(default_factory=list)
+    monthly_listening: list[MonthlyListening] = Field(default_factory=list)
+    listening_rhythm: ListeningRhythm | None = None
