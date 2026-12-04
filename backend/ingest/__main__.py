@@ -90,6 +90,13 @@ from ingest.spotify_pipeline import (  # noqa: E402
         "gemini_fetched=1 (preserves existing data on failure and cached genres)"
     ),
 )
+@click.option(
+    "-q",
+    "--quiet",
+    is_flag=True,
+    default=False,
+    help="Suppress per-item progress logs on stderr (warnings and errors only)",
+)
 @click.option("--year", default=2026, show_default=True, help="Filter history to this year")
 @click.option(
     "--db",
@@ -105,11 +112,17 @@ def main(
     offline: bool,
     reclassify: bool,
     reparse_sets: bool,
+    quiet: bool,
     year: int,
     db_path: Path | None,
 ) -> None:
     """Ingest YouTube Takeout and/or Spotify privacy export into wrapped.db."""
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(levelname)s: %(message)s",
+        stream=sys.stderr,
+    )
+    logging.getLogger("ingest").setLevel(logging.WARNING if quiet else logging.INFO)
 
     spotify_requested = spotify_path is not None
     run_spotify = fixture or spotify_requested

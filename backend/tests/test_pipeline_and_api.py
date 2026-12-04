@@ -292,3 +292,57 @@ def test_api_wrapped_live_sets_combined_spotify_and_invalid_mode(
         assert sp_body["summary"]["total_listens"] > 0
         assert sp_body["top_sets"] == []
         assert len(sp_body["top_songs"]) > 0
+
+
+def test_cli_progress_logs_to_stderr_and_stdout_is_pure_json(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    db = tmp_path / "progress.db"
+    backend_dir = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, "-m", "ingest", "--fixture", "--db", str(db)],
+        cwd=str(backend_dir),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    assert payload["youtube"]["live_sets_parsed"] > 0
+    assert "INFO: Phase 1 committed:" in proc.stderr
+    assert "INFO: [1/" in proc.stderr
+    assert "INFO: Spotify Phase 1 committed:" in proc.stderr
+
+    db_quiet = tmp_path / "quiet.db"
+    proc_quiet = subprocess.run(
+        [sys.executable, "-m", "ingest", "--fixture", "--quiet", "--db", str(db_quiet)],
+        cwd=str(backend_dir),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    quiet_payload = json.loads(proc_quiet.stdout)
+    assert quiet_payload["youtube"]["live_sets_parsed"] > 0
+    assert "INFO:" not in proc_quiet.stderr
+
+
+def test_create_genai_client_sets_bounded_http_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    from google import genai
+    from google.genai import types
+
+    from ingest.gemini import DEFAULT_GEMINI_TIMEOUT_MS, create_genai_client
+
+    captured: dict[str, object] = {}
+
+    class FakeClient:
+        def __init__(self, *, api_key: str, http_options: types.HttpOptions | None = None) -> None:
+            captured["api_key"] = api_key
+            captured["http_options"] = http_options
+
+    monkeypatch.setattr(genai, "Client", FakeClient)
+    create_genai_client("test-key")
+    assert captured["api_key"] == "test-key"
+    opts = captured["http_options"]
+    assert isinstance(opts, types.HttpOptions)
+    assert opts.timeout == DEFAULT_GEMINI_TIMEOUT_MS
+

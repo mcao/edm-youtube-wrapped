@@ -41,10 +41,24 @@ def resolve_gemini_genre_model(default: str = DEFAULT_GEMINI_LITE_MODEL) -> str:
     return (os.getenv("GEMINI_GENRE_MODEL") or "").strip() or default
 
 
-def create_genai_client(api_key: str) -> Any:
-    """Create a reusable google.genai.Client for an ingest run."""
-    from google import genai
+DEFAULT_GEMINI_TIMEOUT_MS = 120_000
 
+
+def create_genai_client(
+    api_key: str,
+    *,
+    timeout_ms: int = DEFAULT_GEMINI_TIMEOUT_MS,
+) -> Any:
+    """Create a reusable google.genai.Client with a bounded HTTP timeout."""
+    from google import genai
+    from google.genai import types
+
+    http_options_cls = getattr(types, "HttpOptions", None)
+    if http_options_cls is not None:
+        return genai.Client(
+            api_key=api_key,
+            http_options=http_options_cls(timeout=timeout_ms),
+        )
     return genai.Client(api_key=api_key)
 
 
