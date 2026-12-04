@@ -1,0 +1,200 @@
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import type { WrappedResponse } from '../lib/types'
+import { WrappedStory } from './WrappedStory'
+
+function makeEmptyWrapped(overrides: Partial<WrappedResponse> = {}): WrappedResponse {
+  return {
+    summary: {
+      mode: 'live_sets',
+      year: 2026,
+      total_hours: 0,
+      total_listens: 0,
+      sets_played: 0,
+      tracks_played: 0,
+      unique_artists: 0,
+      unique_songs: 0,
+    },
+    top_sets: [],
+    top_djs: [],
+    top_artists: [],
+    top_songs: [],
+    top_genres: [],
+    ...overrides,
+  }
+}
+
+describe('WrappedStory', () => {
+  it('renders empty state messages for top_sets, top_djs, top_artists, and top_songs', () => {
+    render(<WrappedStory data={makeEmptyWrapped()} mode="live_sets" />)
+
+    expect(screen.getByText('No live sets recorded for this mode yet.')).toBeInTheDocument()
+    expect(
+      screen.getByText('No performing DJs identified from your sets yet.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('No artists found for this listening mode yet.')).toBeInTheDocument()
+    expect(
+      screen.getByText('No individual songs found for this listening mode yet.'),
+    ).toBeInTheDocument()
+  })
+
+  it('renders dynamic year from summary rather than hardcoded 2026', () => {
+    const data = makeEmptyWrapped({
+      summary: {
+        mode: 'live_sets',
+        year: 2025,
+        total_hours: 18.4,
+        total_listens: 12,
+        sets_played: 5,
+        tracks_played: 42,
+        unique_artists: 21,
+        unique_songs: 33,
+      },
+    })
+
+    render(<WrappedStory data={data} mode="live_sets" />)
+
+    expect(
+      screen.getByText('Live sets only — the long-form nights that defined 2025.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/defined 2026/)).not.toBeInTheDocument()
+  })
+
+  it('formats remix labels without duplicating Remix/Edit/Bootleg suffixes and adds Remix to plain artist names', () => {
+    const data = makeEmptyWrapped({
+      top_songs: [
+        {
+          artist: 'Fred again..',
+          title: 'Delilah',
+          remix_artist: 'Eric Prydz',
+          play_count: 5,
+          total_seconds: 1200,
+          badge: 'live_sets',
+        },
+        {
+          artist: 'Dom Dolla',
+          title: 'Rhyme Dust',
+          remix_artist: 'John Summit Remix',
+          play_count: 4,
+          total_seconds: 900,
+          badge: 'both',
+        },
+        {
+          artist: 'Anyma',
+          title: 'Consciousness',
+          remix_artist: 'Chris Avantgarde Edit',
+          play_count: 3,
+          total_seconds: 700,
+          badge: 'yt_music',
+        },
+        {
+          artist: 'Bicep',
+          title: 'Glue',
+          remix_artist: 'Charlotte Bootleg',
+          play_count: 2,
+          total_seconds: 500,
+          badge: 'live_sets',
+        },
+      ],
+    })
+
+    render(<WrappedStory data={data} mode="combined" />)
+
+    expect(screen.getByText('(Eric Prydz Remix)')).toBeInTheDocument()
+    expect(screen.getByText('(John Summit Remix)')).toBeInTheDocument()
+    expect(screen.getByText('(Chris Avantgarde Edit)')).toBeInTheDocument()
+    expect(screen.getByText('(Charlotte Bootleg)')).toBeInTheDocument()
+
+    const bodyText = document.body.textContent ?? ''
+    expect(bodyText).not.toMatch(/Remix Remix/i)
+    expect(bodyText).not.toMatch(/Edit Remix/i)
+    expect(bodyText).not.toMatch(/Bootleg Remix/i)
+  })
+
+  it('renders YouTube set links, durations, and summary unique_artists/unique_songs counts', () => {
+    const data = makeEmptyWrapped({
+      summary: {
+        mode: 'live_sets',
+        year: 2026,
+        total_hours: 12.6,
+        total_listens: 9,
+        sets_played: 4,
+        tracks_played: 58,
+        unique_artists: 19,
+        unique_songs: 44,
+      },
+      top_sets: [
+        {
+          video_id: 'AbCdEf12345',
+          title: 'Charlotte de Witte @ Awakenings Full Set',
+          event_name: 'Awakenings 2026',
+          channel_title: 'Awakenings',
+          thumbnail_url: null,
+          listen_count: 3,
+          total_seconds: 5400, // 1h 30m
+          performing_djs: ['Charlotte de Witte'],
+        },
+      ],
+      top_djs: [
+        {
+          name: 'Charlotte de Witte',
+          set_count: 2,
+          listen_count: 5,
+          total_seconds: 2700, // 45m
+        },
+      ],
+      top_artists: [
+        {
+          name: 'Charlotte de Witte',
+          play_count: 8,
+          total_seconds: 2400,
+          sources: ['live_set'],
+        },
+      ],
+    })
+
+    render(<WrappedStory data={data} mode="live_sets" />)
+
+    // Summary stats
+    expect(screen.getByText('13')).toBeInTheDocument() // 12.6 >= 10 -> "13"
+    expect(screen.getByText('19')).toBeInTheDocument()
+    expect(screen.getByText('unique artists')).toBeInTheDocument()
+    expect(screen.getByText('44')).toBeInTheDocument()
+    expect(screen.getByText('unique songs')).toBeInTheDocument()
+
+    // External YouTube link attributes
+    const ytLink = screen.getByRole('link', {
+      name: /Watch Awakenings 2026 on YouTube/i,
+    })
+    expect(ytLink).toHaveAttribute('href', 'https://www.youtube.com/watch?v=AbCdEf12345')
+    expect(ytLink).toHaveAttribute('target', '_blank')
+    expect(ytLink).toHaveAttribute('rel', 'noopener noreferrer')
+
+    // Durations for sets and DJs
+    expect(screen.getByText('1h 30m')).toBeInTheDocument()
+    expect(screen.getByText('45m')).toBeInTheDocument()
+  })
+
+  it('omits live-set sections in spotify mode and displays Spotify summary labels', () => {
+    const data = makeEmptyWrapped({
+      summary: {
+        mode: 'spotify',
+        year: 2026,
+        total_hours: 8.5,
+        total_listens: 120,
+        sets_played: 0,
+        tracks_played: 120,
+        unique_artists: 35,
+        unique_songs: 77,
+      },
+    })
+
+    render(<WrappedStory data={data} mode="spotify" />)
+
+    expect(screen.queryByText('Top 5 sets')).not.toBeInTheDocument()
+    expect(screen.queryByText('Top 5 performing DJs')).not.toBeInTheDocument()
+    expect(screen.getByText('tracks streamed')).toBeInTheDocument()
+    expect(screen.getByText('plays kept (≥45s)')).toBeInTheDocument()
+    expect(screen.getByText('8.5')).toBeInTheDocument()
+  })
+})
