@@ -755,20 +755,16 @@ def run_ingest(
                 ).fetchall()
             ]
 
-        pending_artists: list[str] = []
-        seen_pending_keys: set[str] = set()
-        for artist in raw_artists:
-            artist_key = artist.strip().lower()
-            if not artist_key or artist_key in skip_artist_keys or artist_key in seen_pending_keys:
-                continue
-            seen_pending_keys.add(artist_key)
-            pending_artists.append(artist)
+        from app.artist_credits import collect_genre_lookup_artists
+
+        pending_artists = collect_genre_lookup_artists(raw_artists, skip_artist_keys)
 
         total_artists = len(pending_artists)
         if total_artists:
             logger.info(
-                "Phase 3: looking up genres for %d artist(s)...",
+                "Phase 3: looking up genres for %d unique artist(s) (from %d raw track credits)...",
                 total_artists,
+                len(raw_artists),
             )
 
         for idx, artist in enumerate(pending_artists, start=1):

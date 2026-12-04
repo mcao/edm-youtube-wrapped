@@ -160,14 +160,9 @@ def run_spotify_ingest(
             ).fetchall()
         ]
 
-    pending_artists: list[str] = []
-    seen_pending_keys: set[str] = set()
-    for artist in raw_artists:
-        artist_key = artist.strip().lower()
-        if not artist_key or artist_key in skip_artist_keys or artist_key in seen_pending_keys:
-            continue
-        seen_pending_keys.add(artist_key)
-        pending_artists.append(artist)
+    from app.artist_credits import collect_genre_lookup_artists
+
+    pending_artists = collect_genre_lookup_artists(raw_artists, skip_artist_keys)
 
     logger.info(
         "Spotify Phase 1 committed: %d listens across %d tracks (%d artist(s) queued for genre lookup)",

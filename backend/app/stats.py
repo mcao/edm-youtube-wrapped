@@ -9,7 +9,11 @@ from collections import defaultdict
 
 from ingest.gemini import clean_dj_name
 
-from .artist_credits import clean_artist_credit_display, split_artist_credits
+from .artist_credits import (
+    clean_artist_credit_display,
+    is_placeholder_name as _is_placeholder_name,
+    split_artist_credits,
+)
 from .models import (
     GenreSlice,
     Mode,
@@ -28,24 +32,6 @@ UMBRELLA_GENRES: frozenset[str] = frozenset({"Electronic", "Dance", "EDM", "Club
 UMBRELLA_GENRE_FACTOR = 0.25
 _UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_GENRES)
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
-_PLACEHOLDER_RE = re.compile(
-    r"^(?:id(?:\s*[-–—/]\s*id)*|unknown(?:\s+artist)?|tbd|n/a|unreleased)$",
-    re.IGNORECASE,
-)
-_NON_ALNUM_EDGE_RE = re.compile(r"^[^\w]+|[^\w]+$", re.UNICODE)
-
-
-def _is_placeholder_name(name: str | None) -> bool:
-    """Return True for placeholder artist/track names like ID, ID-ID, Unknown, TBD."""
-    raw = re.sub(r"\s+", " ", (name or "").strip())
-    if not raw:
-        return True
-    if _PLACEHOLDER_RE.match(raw):
-        return True
-    trimmed = _NON_ALNUM_EDGE_RE.sub("", raw).strip()
-    if not trimmed:
-        return False
-    return bool(_PLACEHOLDER_RE.match(trimmed))
 
 
 def _pick_best_display_name(display_counts: dict[str, int]) -> str:
