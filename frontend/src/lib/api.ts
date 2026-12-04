@@ -2,7 +2,9 @@ import type {
   DataStatusResponse,
   HealthResponse,
   ImportResponse,
+  MissingTracklistSet,
   Mode,
+  PasteTracklistResponse,
   WrappedResponse,
 } from './types'
 
@@ -117,6 +119,36 @@ export async function uploadImport(
     {
       method: 'POST',
       body: formData,
+      signal: options?.signal,
+    },
+  )
+}
+
+export async function fetchMissingTracklists(
+  signal?: AbortSignal,
+): Promise<MissingTracklistSet[]> {
+  return requestJson<MissingTracklistSet[]>(
+    '/api/sets/missing-tracklists',
+    'Failed to load sets missing tracklists',
+    { signal },
+  )
+}
+
+export async function submitSetTracklist(
+  videoId: string,
+  tracklistText: string,
+  options?: { useGemini?: boolean; signal?: AbortSignal },
+): Promise<PasteTracklistResponse> {
+  return requestJson<PasteTracklistResponse>(
+    `/api/sets/${encodeURIComponent(videoId)}/tracklist`,
+    'Failed to save tracklist',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tracklist_text: tracklistText,
+        use_gemini: options?.useGemini ?? true,
+      }),
       signal: options?.signal,
     },
   )
