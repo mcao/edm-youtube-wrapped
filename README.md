@@ -1,6 +1,6 @@
 # 2026 Music Wrapped
 
-Local Spotify-Wrapped-style year-in-review for EDM listening on YouTube / YouTube Music **and** Spotify (privacy export). Cross-source song merge is **not** in this phase — modes stay side-by-side.
+Local Spotify-Wrapped-style year-in-review for EDM listening on YouTube / YouTube Music **and** Spotify (privacy export), with multi-year support and EDM-safe cross-platform song matching (`mode=all`).
 
 Monorepo:
 
@@ -103,8 +103,10 @@ uvicorn app.main:app --reload --port 8000
 
 API:
 
-- `GET /api/health` — includes `spotify_listen_count` and `available_modes`
-- `GET /api/wrapped?mode=live_sets|combined|spotify`
+- `GET /api/health` — includes `listen_count`, `spotify_listen_count`, `available_modes`, and `available_years`
+- `GET /api/status` — DB counts (`youtube_listens`, `live_sets`, `yt_music_songs`, `spotify_listens`, `spotify_tracks`, `matched_recordings`, `provisional_matches`), `available_modes`, `available_years`, and last ingest timestamps
+- `GET /api/wrapped?mode=live_sets|combined|spotify|all&year=YYYY` — optional `year` filter (e.g. `?year=2025`); `mode=all` merges YouTube + Spotify plays only for high-confidence (`>= 0.90`) or manually approved recordings
+- `POST /api/import/spotify` & `POST /api/import/youtube` — multipart upload (`file` `.json`/`.zip`, max 50 MB, zip-slip safe, plus optional `year` and `offline`) that ingests into `wrapped.db` and runs cross-platform track matching when both sources exist
 
 ### 2. Frontend
 
@@ -183,8 +185,17 @@ python -m ingest --spotify
 python -m ingest --spotify ../data/spotify
 python -m ingest --spotify /path/to/Streaming_History_Audio_2025-2026_0.json
 
-# Both (Takeout path + Spotify drop folder)
+# Both (Takeout path + Spotify drop folder; automatically runs track matching)
 python -m ingest --input ../data/watch-history.json --spotify
+
+# Ingest another year into the same wrapped.db (multi-year)
+python -m ingest --input ../data/watch-history.json --spotify --year 2025
+
+# Cross-platform EDM-safe track matching & provisional review (0.70–0.89)
+python -m ingest --match-tracks
+python -m ingest --review-matches
+python -m ingest --approve-match <LINK_ID>
+python -m ingest --reject-match <LINK_ID>
 
 # Force offline heuristics even if keys exist
 python -m ingest --input ../data/watch-history.json --offline
@@ -227,11 +238,12 @@ See `data/spotify/README.md` and `data/fixtures/README.md`.
 
 ## Frontend modes
 
-Prominent toggle (Spotify appears when `spotify_listens` exist, e.g. after `--fixture` or `--spotify`):
+Prominent toggle (`Spotify` appears when `spotify_listens` exist; `All Music` appears when both YouTube and Spotify listens exist):
 
 - **YouTube Live Sets Only** → `mode=live_sets`
 - **Live Sets + Songs** → `mode=combined` (includes `yt_music` song-like videos)
-- **Spotify** → `mode=spotify` (privacy export only; not merged with YouTube)
+- **Spotify** → `mode=spotify` (privacy export only)
+- **All Music** → `mode=all` (unified YouTube + Spotify; only auto-links `>= 0.90` or manually approved recordings, never merging mismatched remixes/VIPs/edits or unreviewed provisional matches)
 
 Story sections: total hours, top sets, top DJs (YouTube modes), top artists, top songs (with live / song / both / Spotify badges), genre chart.
 

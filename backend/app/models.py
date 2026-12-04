@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-Mode = Literal["live_sets", "combined", "spotify"]
+Mode = Literal["live_sets", "combined", "spotify", "all"]
 SongBadge = Literal["live_sets", "yt_music", "both", "spotify"]
 
 
@@ -53,6 +53,7 @@ class TopSong(BaseModel):
     play_count: int
     total_seconds: int
     badge: SongBadge
+    sources: list[str] = Field(default_factory=list)
 
 
 class GenreSlice(BaseModel):
@@ -95,3 +96,32 @@ class WrappedResponse(BaseModel):
     top_festivals: list[TopFestival] = Field(default_factory=list)
     monthly_listening: list[MonthlyListening] = Field(default_factory=list)
     listening_rhythm: ListeningRhythm | None = None
+
+
+class DataStatusResponse(BaseModel):
+    db_exists: bool
+    youtube_listens: int = 0
+    live_sets: int = 0
+    yt_music_songs: int = 0
+    spotify_listens: int = 0
+    spotify_tracks: int = 0
+    matched_recordings: int = 0
+    provisional_matches: int = 0
+    available_modes: list[str] = Field(default_factory=list)
+    available_years: list[int] = Field(default_factory=list)
+    last_ingest_at: str | None = None
+    last_spotify_ingest_at: str | None = None
+
+
+class MatchSummary(BaseModel):
+    auto_linked: int = 0
+    provisional: int = 0
+    unmatched: int = 0
+
+
+class ImportResponse(BaseModel):
+    ok: bool = True
+    source: Literal["spotify", "youtube"]
+    year: int
+    stats: dict[str, Any] = Field(default_factory=dict)
+    matches: MatchSummary = Field(default_factory=MatchSummary)

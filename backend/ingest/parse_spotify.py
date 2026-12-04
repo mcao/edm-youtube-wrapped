@@ -19,7 +19,7 @@ ACCOUNT_NAME_RE = re.compile(
 )
 # Extended Streaming History audio files (lifetime)
 EXTENDED_NAME_RE = re.compile(
-    r"^(Streaming_History_Audio_.+\.json|endsong_\d+\.json)$",
+    r"^(Streaming_History_Audio_.+\.json|endsong.*\.json)$",
     re.IGNORECASE,
 )
 # Explicitly ignore podcast / video history
