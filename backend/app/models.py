@@ -133,6 +133,8 @@ class MissingTracklistSet(BaseModel):
     channel_title: str | None = None
     listen_count: int = 0
     total_seconds: int = 0
+    track_count: int = 0
+    expected_min_tracks: int = 0
 
 
 class PasteTracklistRequest(BaseModel):

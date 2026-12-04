@@ -564,13 +564,16 @@ def run_ingest(
                     (row["video_id"], artist, title),
                 )
 
+            from app.db import expected_min_tracks
+
             if reparse_sets:
                 live_rows = [
                     dict(r)
                     for r in conn.execute(
                         """
-                        SELECT video_id, title, description, channel_title,
-                               performing_djs_json, event_name, gemini_fetched
+                        SELECT video_id, title, description, channel_title, duration_seconds,
+                               performing_djs_json, event_name, gemini_fetched,
+                               (SELECT COUNT(*) FROM tracks t WHERE t.video_id = videos.video_id) AS existing_track_count
                         FROM videos
                         WHERE classification = 'live_set'
                         ORDER BY video_id
@@ -578,31 +581,34 @@ def run_ingest(
                     ).fetchall()
                 ]
             elif web_tracklists:
-                live_rows = [
+                all_live_rows = [
                     dict(r)
                     for r in conn.execute(
                         """
-                        SELECT video_id, title, description, channel_title,
-                               performing_djs_json, event_name, gemini_fetched
+                        SELECT video_id, title, description, channel_title, duration_seconds,
+                               performing_djs_json, event_name, gemini_fetched,
+                               (SELECT COUNT(*) FROM tracks t WHERE t.video_id = videos.video_id) AS existing_track_count
                         FROM videos
                         WHERE classification = 'live_set'
-                          AND (
-                              gemini_fetched = 0
-                              OR NOT EXISTS (
-                                  SELECT 1 FROM tracks t WHERE t.video_id = videos.video_id
-                              )
-                          )
                         ORDER BY video_id
                         """
                     ).fetchall()
+                ]
+                live_rows = [
+                    r
+                    for r in all_live_rows
+                    if r["gemini_fetched"] == 0
+                    or int(r["existing_track_count"] or 0)
+                    < expected_min_tracks(r["duration_seconds"])
                 ]
             else:
                 live_rows = [
                     dict(r)
                     for r in conn.execute(
                         """
-                        SELECT video_id, title, description, channel_title,
-                               performing_djs_json, event_name, gemini_fetched
+                        SELECT video_id, title, description, channel_title, duration_seconds,
+                               performing_djs_json, event_name, gemini_fetched,
+                               (SELECT COUNT(*) FROM tracks t WHERE t.video_id = videos.video_id) AS existing_track_count
                         FROM videos
                         WHERE classification = 'live_set' AND gemini_fetched = 0
                         ORDER BY video_id
@@ -631,6 +637,12 @@ def run_ingest(
         total_sets = len(live_rows)
         for idx, row in enumerate(live_rows, start=1):
             vid = row["video_id"]
+            existing_track_count = int(row.get("existing_track_count") or 0)
+            is_sparse_existing = (
+                row["gemini_fetched"] == 1
+                and not reparse_sets
+                and existing_track_count < expected_min_tracks(row.get("duration_seconds"))
+            )
             if row["gemini_fetched"] == 1 and (offline or not gemini_key):
                 logger.warning(
                     "Skipping reparse of live_set %s (already gemini_fetched=1; requires online Gemini)",
@@ -687,11 +699,18 @@ def run_ingest(
                 gemini_ok = False
             else:
                 ts_source = pick_timestamp_source(row["description"] or "", comments)
-                if not ts_source and web_tracklists and not offline and gemini_key:
+                should_try_web = (
+                    web_tracklists
+                    and not offline
+                    and bool(gemini_key)
+                    and (not ts_source or is_sparse_existing)
+                )
+                if should_try_web:
                     logger.info(
-                        "[%d/%d] Searching web for tracklist: %s (%s)...",
+                        "[%d/%d] Searching web for tracklist (%d existing): %s (%s)...",
                         idx,
                         total_sets,
+                        existing_track_count,
                         (row["title"] or "")[:72],
                         vid,
                     )
@@ -705,9 +724,9 @@ def run_ingest(
                     if grounded_text:
                         ts_source = grounded_text
                         used_web_tracklist = True
-                    elif row["gemini_fetched"] == 1:
+                    elif row["gemini_fetched"] == 1 and not reparse_sets:
                         logger.info(
-                            "[%d/%d] No web tracklist found for %s; preserving existing metadata",
+                            "[%d/%d] No web tracklist found for %s; preserving existing metadata/tracks",
                             idx,
                             total_sets,
                             vid,
@@ -731,6 +750,22 @@ def run_ingest(
                 logger.warning(
                     "Gemini reparse failed for live_set %s; preserving existing tracks and metadata",
                     vid,
+                )
+                continue
+
+            parsed_tracks = parsed.get("tracks") or []
+            if (
+                is_sparse_existing
+                and existing_track_count > 0
+                and len(parsed_tracks) <= existing_track_count
+            ):
+                logger.info(
+                    "[%d/%d] Web tracklist for %s had %d <= %d existing track(s); preserving existing tracklist",
+                    idx,
+                    total_sets,
+                    vid,
+                    len(parsed_tracks),
+                    existing_track_count,
                 )
                 continue
 
@@ -765,9 +800,8 @@ def run_ingest(
                     ),
                 )
                 if gemini_ok:
-                    # Replace prior offline/heuristic tracks with authoritative Gemini parse
+                    # Replace prior offline/heuristic/sparse tracks with authoritative Gemini parse
                     conn.execute("DELETE FROM tracks WHERE video_id = ?", (vid,))
-                parsed_tracks = parsed.get("tracks") or []
                 for track in parsed_tracks:
                     conn.execute(
                         """

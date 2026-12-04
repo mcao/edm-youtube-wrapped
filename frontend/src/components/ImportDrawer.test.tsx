@@ -430,4 +430,28 @@ describe('ImportDrawer', () => {
     expect(screen.queryByText(/Missing Tracklists/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  it('shows incomplete track coverage counts for sparse live sets', async () => {
+    vi.mocked(fetchMissingTracklists).mockResolvedValueOnce([
+      makeMissingSetFixture({
+        video_id: 'SWaxRkQyJaE',
+        title: 'Martin Garrix LIVE @ Storm Festival',
+        channel_title: 'Martin Garrix',
+        listen_count: 26,
+        total_seconds: 106200,
+        track_count: 3,
+        expected_min_tracks: 22,
+      }),
+    ])
+
+    render(
+      <ImportDrawer open onClose={vi.fn()} defaultYear={2026} onImportComplete={vi.fn()} />,
+    )
+
+    expect(await screen.findByText('Missing Tracklists (1 set)')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Martin Garrix · 26 listens · 29h 30m · 3 \/ ~22 tracks \(incomplete\)/),
+    ).toBeInTheDocument()
+  })
 })
+

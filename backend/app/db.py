@@ -10,6 +10,18 @@ from typing import Iterator
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = REPO_ROOT / "wrapped.db"
+MIN_TRACKLIST_MINUTES_PER_TRACK = 4
+MIN_EXPECTED_SET_TRACKS = 3
+
+
+def expected_min_tracks(duration_seconds: int | None) -> int:
+    """Expected minimum tracks for a complete live-set tracklist (~1 track / 4 min)."""
+    if duration_seconds is None or duration_seconds <= 0:
+        return MIN_EXPECTED_SET_TRACKS
+    return max(
+        MIN_EXPECTED_SET_TRACKS,
+        int(duration_seconds) // (MIN_TRACKLIST_MINUTES_PER_TRACK * 60),
+    )
 
 
 def db_path() -> Path:

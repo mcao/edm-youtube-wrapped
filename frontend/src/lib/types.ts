@@ -132,6 +132,8 @@ export interface MissingTracklistSet {
   channel_title: string | null
   listen_count: number
   total_seconds: number
+  track_count?: number
+  expected_min_tracks?: number
 }
 
 export interface PasteTracklistResponse {

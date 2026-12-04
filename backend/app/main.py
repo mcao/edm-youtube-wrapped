@@ -628,6 +628,8 @@ def missing_tracklists(
 ) -> list[MissingTracklistSet]:
     if conn is None:
         return []
+    from app.db import expected_min_tracks
+
     try:
         rows = conn.execute(
             """
@@ -635,13 +637,14 @@ def missing_tracklists(
                 v.video_id,
                 v.title,
                 v.channel_title,
+                v.duration_seconds,
+                (SELECT COUNT(*) FROM tracks t WHERE t.video_id = v.video_id) AS track_count,
                 COUNT(l.id) AS listen_count,
                 COALESCE(SUM(l.estimated_seconds), 0) AS total_seconds
             FROM videos v
             LEFT JOIN listens l ON l.video_id = v.video_id
             WHERE v.classification = 'live_set'
-              AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.video_id = v.video_id)
-            GROUP BY v.video_id, v.title, v.channel_title
+            GROUP BY v.video_id, v.title, v.channel_title, v.duration_seconds
             ORDER BY listen_count DESC, total_seconds DESC, v.title ASC
             """
         ).fetchall()
@@ -656,16 +659,24 @@ def missing_tracklists(
             detail="Database temporarily unavailable.",
         ) from exc
 
-    return [
-        MissingTracklistSet(
-            video_id=row["video_id"],
-            title=row["title"] or "",
-            channel_title=row["channel_title"],
-            listen_count=int(row["listen_count"] or 0),
-            total_seconds=int(row["total_seconds"] or 0),
+    results: list[MissingTracklistSet] = []
+    for row in rows:
+        tc = int(row["track_count"] or 0)
+        expected = expected_min_tracks(row["duration_seconds"])
+        if tc >= expected:
+            continue
+        results.append(
+            MissingTracklistSet(
+                video_id=row["video_id"],
+                title=row["title"] or "",
+                channel_title=row["channel_title"],
+                listen_count=int(row["listen_count"] or 0),
+                total_seconds=int(row["total_seconds"] or 0),
+                track_count=tc,
+                expected_min_tracks=expected,
+            )
         )
-        for row in rows
-    ]
+    return results
 
 
 def _enrich_pasted_track_genres(
