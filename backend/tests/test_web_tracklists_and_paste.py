@@ -343,8 +343,10 @@ def test_pipeline_web_tracklists_targets_only_zero_track_sets_and_enriches_genre
                  3600, 'live_set', 'Keep This Event', '["Keep This DJ"]', 1, 1)
             """
         )
-        conn.execute(
-            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('HasTracks01', 0, 'Existing DJ', 'Already Here')"
+        # HasTracks01 is complete (15 tracks for a 60m set -> >= duration_min / 4)
+        conn.executemany(
+            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('HasTracks01', ?, 'Existing DJ', ?)",
+            [(i * 240, f"Track {i + 1}") for i in range(15)],
         )
         # Pre-cache genre for Martin Garrix so only newly discovered Third Party is looked up
         conn.execute(
@@ -494,7 +496,8 @@ def test_get_missing_tracklists_sorting_and_filtering(
             """
             INSERT INTO videos (video_id, title, channel_title, classification, duration_seconds)
             VALUES
-                ('SetDone', 'Set With Tracks', 'Ch1', 'live_set', 3600),
+                ('SetDone', 'Set With Complete Tracks', 'Ch1', 'live_set', 3600),
+                ('SetSparse', 'Set With Incomplete Tracks', 'Ch1b', 'live_set', 5400),
                 ('SetTop', 'Most Played Set', 'Ch2', 'live_set', 3600),
                 ('SetTieLong', 'Z Tie Long', 'Ch3', 'live_set', 3600),
                 ('SetTieShortA', 'A Tie Short', 'Ch4', 'live_set', 3600),
@@ -503,14 +506,20 @@ def test_get_missing_tracklists_sorting_and_filtering(
                 ('Other01', 'Vlog', 'Ch7', 'other', 600)
             """
         )
-        conn.execute(
-            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('SetDone', 0, 'DJ', 'Song')"
+        conn.executemany(
+            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('SetDone', ?, 'DJ', ?)",
+            [(i * 240, f"Song {i + 1}") for i in range(15)],
+        )
+        conn.executemany(
+            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('SetSparse', ?, 'DJ', ?)",
+            [(i * 240, f"Partial {i + 1}") for i in range(3)],
         )
         conn.execute(
             """
             INSERT INTO listens (video_id, listened_at, estimated_seconds) VALUES
                 ('SetTop', '2026-01-01T10:00:00+00:00', 1200),
                 ('SetTop', '2026-01-02T10:00:00+00:00', 1800),
+                ('SetSparse', '2026-01-02T14:00:00+00:00', 4000),
                 ('SetTieLong', '2026-01-03T10:00:00+00:00', 3000),
                 ('SetTieShortB', '2026-01-04T10:00:00+00:00', 900),
                 ('SetTieShortA', '2026-01-05T10:00:00+00:00', 900)
@@ -524,6 +533,7 @@ def test_get_missing_tracklists_sorting_and_filtering(
     data = resp.json()
     assert [row["video_id"] for row in data] == [
         "SetTop",
+        "SetSparse",
         "SetTieLong",
         "SetTieShortA",
         "SetTieShortB",
@@ -534,6 +544,17 @@ def test_get_missing_tracklists_sorting_and_filtering(
         "channel_title": "Ch2",
         "listen_count": 2,
         "total_seconds": 3000,
+        "track_count": 0,
+        "expected_min_tracks": 15,
+    }
+    assert data[1] == {
+        "video_id": "SetSparse",
+        "title": "Set With Incomplete Tracks",
+        "channel_title": "Ch1b",
+        "listen_count": 1,
+        "total_seconds": 4000,
+        "track_count": 3,
+        "expected_min_tracks": 22,
     }
 
 
@@ -557,7 +578,7 @@ def test_paste_tracklist_saves_tracks_validates_errors_and_matches_spotify(
                 '',
                 'Boiler Room',
                 'live_set',
-                4200,
+                720,
                 'Boiler Room London',
                 '["Fred again.."]',
                 0
@@ -601,7 +622,7 @@ def test_paste_tracklist_saves_tracks_validates_errors_and_matches_spotify(
         assert r_unparseable.status_code == 400
         assert "Could not parse any tracks" in r_unparseable.json()["detail"]
 
-        # Valid paste with bulleted timestamps
+        # Valid paste with bulleted timestamps (3 tracks satisfies expected_min_tracks(720) == 3)
         r_ok = client.post(
             "/api/sets/SetPaste01/tracklist",
             json={
@@ -736,3 +757,113 @@ def test_paste_tracklist_with_gemini_runs_split_artist_genre_enrichment(
     }
     assert "Martin Garrix" not in looked_up_artists
     assert sorted(looked_up_artists) == ["Chase & Status", "Third Party"]
+
+
+@pytest.mark.parametrize(
+    ("duration_seconds", "expected"),
+    [
+        (None, 3),
+        (0, 3),
+        (600, 3),
+        (1500, 6),
+        (2700, 11),
+        (3600, 15),
+        (5400, 22),
+    ],
+)
+def test_expected_min_tracks_thresholds(
+    duration_seconds: int | None, expected: int
+) -> None:
+    from app.db import expected_min_tracks
+
+    assert expected_min_tracks(duration_seconds) == expected
+
+
+def test_pipeline_web_tracklists_upgrades_sparse_sets_without_downgrading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "sparse_web.db"
+    init_db(db)
+
+    with get_connection(db) as conn:
+        # SparseUpgrade: 90m set (thresh 22) with only 3 tracks + partial desc -> web finds 5 -> upgrades!
+        # SparseNoDowngrade: 60m set (thresh 15) with 4 tracks -> web only finds 2 -> preserves existing 4!
+        conn.execute(
+            """
+            INSERT INTO videos (
+                video_id, title, description, channel_title, category_id,
+                duration_seconds, classification, event_name, performing_djs_json,
+                youtube_fetched, gemini_fetched
+            ) VALUES
+                ('SparseUpgrade', 'Martin Garrix LIVE @ Storm Festival',
+                 '00:00 A - 1\n05:00 B - 2\n10:00 C - 3', 'Martin Garrix', '10',
+                 5400, 'live_set', 'Storm Festival', '["Martin Garrix"]', 1, 1),
+                ('SparseNoDown', 'Axwell Ingrosso @ ADE',
+                 '00:00 A - 1\n05:00 B - 2\n10:00 C - 3', 'SahanR', '10',
+                 3600, 'live_set', 'ADE', '["Axwell Λ Ingrosso"]', 1, 1)
+            """
+        )
+        conn.executemany(
+            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('SparseUpgrade', ?, 'Old Artist', ?)",
+            [(i * 300, f"Old {i}") for i in range(3)],
+        )
+        conn.executemany(
+            "INSERT INTO tracks (video_id, start_seconds, artist, title) VALUES ('SparseNoDown', ?, 'Keep Artist', ?)",
+            [(i * 300, f"Keep {i}") for i in range(4)],
+        )
+
+    grounded_calls: list[str] = []
+
+    def fake_grounded(title: str, video_id: str, **kw: Any) -> str:
+        grounded_calls.append(video_id)
+        return "00:00 A - T1\n03:00 B - T2\n06:00 C - T3"
+
+    def fake_parse(**kw: Any) -> dict[str, Any]:
+        vid = kw["video_id"]
+        if vid == "SparseUpgrade":
+            return {
+                "performing_djs": ["Martin Garrix"],
+                "event_name": "Storm Festival",
+                "tracks": [
+                    {"start_seconds": i * 240, "artist": "Martin Garrix", "title": f"New {i}", "remix_artist": None}
+                    for i in range(5)
+                ],
+                "from_gemini": True,
+            }
+        return {
+            "performing_djs": ["Axwell Λ Ingrosso"],
+            "event_name": "ADE",
+            "tracks": [
+                {"start_seconds": i * 240, "artist": "Shrunk Artist", "title": f"Shrunk {i}", "remix_artist": None}
+                for i in range(2)
+            ],
+            "from_gemini": True,
+        }
+
+    monkeypatch.setenv("YOUTUBE_API_KEY", "fake-yt")
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-gemini")
+    monkeypatch.setattr(pipeline_mod, "create_genai_client", lambda key: object())
+    monkeypatch.setattr(pipeline_mod, "fetch_top_comments", lambda vid, key, **kw: [])
+    monkeypatch.setattr(pipeline_mod, "fetch_grounded_tracklist", fake_grounded)
+    monkeypatch.setattr(pipeline_mod, "parse_live_set", fake_parse)
+    monkeypatch.setattr(pipeline_mod, "fetch_artist_tags", lambda artist, **kw: [("House", 1.0)])
+
+    stats = pipeline_mod.run_ingest(db_path=db, offline=False, web_tracklists=True)
+
+    assert sorted(grounded_calls) == ["SparseNoDown", "SparseUpgrade"]
+    assert stats["live_sets_parsed"] == 1
+    assert stats["web_tracklists_found"] == 1
+
+    with get_connection(db) as conn:
+        up_tracks = conn.execute(
+            "SELECT artist, title FROM tracks WHERE video_id = 'SparseUpgrade' ORDER BY start_seconds"
+        ).fetchall()
+        assert len(up_tracks) == 5
+        assert up_tracks[0]["title"] == "New 0"
+
+        keep_tracks = conn.execute(
+            "SELECT artist, title FROM tracks WHERE video_id = 'SparseNoDown' ORDER BY start_seconds"
+        ).fetchall()
+        assert len(keep_tracks) == 4
+        assert keep_tracks[0]["title"] == "Keep 0"
+

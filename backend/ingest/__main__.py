@@ -99,7 +99,10 @@ from ingest.spotify_pipeline import (  # noqa: E402
     "--web-tracklists",
     is_flag=True,
     default=False,
-    help="Use Gemini Google Search grounding to find tracklists for 0-track live sets",
+    help=(
+        "Use Gemini Google Search grounding to find tracklists for 0-track or "
+        "incomplete (< duration_min / 4 tracks) live sets"
+    ),
 )
 @click.option(
     "--match-tracks",

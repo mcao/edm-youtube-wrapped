@@ -217,10 +217,18 @@ function MissingTracklistRow({
 }) {
   const formId = useId()
   const textareaId = useId()
+  const trackCoverage =
+    typeof set.track_count === 'number' && set.track_count > 0
+      ? typeof set.expected_min_tracks === 'number' && set.expected_min_tracks > 0
+        ? `${set.track_count} / ~${set.expected_min_tracks} tracks (incomplete)`
+        : `${set.track_count} ${set.track_count === 1 ? 'track' : 'tracks'} (incomplete)`
+      : null
+
   const subtitle = [
     set.channel_title,
     formatListens(set.listen_count),
     formatDuration(set.total_seconds),
+    trackCoverage,
   ]
     .filter(Boolean)
     .join(' · ')
