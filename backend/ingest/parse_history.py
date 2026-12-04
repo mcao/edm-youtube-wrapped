@@ -11,6 +11,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 MIN_LISTEN_SECONDS = 45
+DEFAULT_SESSION_END_SECONDS = 180
+SESSION_GAP_SECONDS = 6 * 3600
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
@@ -22,6 +24,27 @@ class HistoryEntry:
     listened_at: datetime
     header: str
     estimated_seconds: int
+    is_session_end: bool = False
+
+
+def resolve_listen_seconds(
+    entry: HistoryEntry, duration_seconds: int | None
+) -> int:
+    """Resolve a listen's duration using the video's known duration when available.
+
+    - For session-ending listens (final entry or gap > SESSION_GAP_SECONDS),
+      prefer the known video duration (capped at SESSION_GAP_SECONDS) over the
+      180s fallback so full live sets are not truncated to 3 minutes.
+    - For non-session-end listens, cap the inter-watch delta by the known video
+      duration when shorter.
+    - When duration is unknown or non-positive, keep ``entry.estimated_seconds``.
+    """
+    if duration_seconds is not None and duration_seconds > 0:
+        duration = int(duration_seconds)
+        if entry.is_session_end:
+            return min(duration, SESSION_GAP_SECONDS)
+        return min(entry.estimated_seconds, duration)
+    return entry.estimated_seconds
 
 
 def extract_video_id(url: str) -> str | None:
@@ -97,16 +120,19 @@ def load_watch_history(path: Path, year: int = 2026) -> list[HistoryEntry]:
 
     entries: list[HistoryEntry] = []
     for i, item in enumerate(interim):
+        is_session_end = False
         if i + 1 < len(interim):
             delta = int(
                 (interim[i + 1]["listened_at"] - item["listened_at"]).total_seconds()
             )
+            # Cap absurd gaps (user left tab open overnight) and mark session end
+            if delta > SESSION_GAP_SECONDS:
+                delta = DEFAULT_SESSION_END_SECONDS
+                is_session_end = True
         else:
             # Last item: assume 3 minutes unless we know better later from duration
-            delta = 180
-        # Cap absurd gaps (user left tab open overnight)
-        if delta > 6 * 3600:
-            delta = 180
+            delta = DEFAULT_SESSION_END_SECONDS
+            is_session_end = True
         if delta < MIN_LISTEN_SECONDS:
             continue
         entries.append(
@@ -117,6 +143,7 @@ def load_watch_history(path: Path, year: int = 2026) -> list[HistoryEntry]:
                 listened_at=item["listened_at"],
                 header=item["header"],
                 estimated_seconds=delta,
+                is_session_end=is_session_end,
             )
         )
     return entries
