@@ -118,7 +118,9 @@ export function StorySlideCard({
                   <dt className="text-xs uppercase tracking-[0.16em] text-fog">{stat.label}</dt>
                   <dd
                     className={`mt-1 font-display font-bold text-paper ${
-                      slide.kind === 'rhythm' ? 'text-2xl' : 'text-3xl'
+                      slide.kind === 'rhythm' || (slide.stats?.length ?? 0) > 3
+                        ? 'text-2xl'
+                        : 'text-3xl'
                     }`}
                   >
                     {stat.value}

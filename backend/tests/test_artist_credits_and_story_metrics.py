@@ -843,3 +843,87 @@ def test_pipeline_phase3_splits_collab_artists_and_skips_placeholders(
 
     assert looked_up == ["DubVision", "Shaun Farrugia", "Matisse & Sadko"]
 
+
+def test_split_artist_credits_handles_mashups_presents_and_parentheticals() -> None:
+    assert split_artist_credits("Martin Garrix & Mesto w/ Benny Benassi pres. The Biz") == [
+        "Martin Garrix",
+        "Mesto",
+        "Benny Benassi",
+        "The Biz",
+    ]
+    assert split_artist_credits("Joy Orbison / 070 Shake") == ["Joy Orbison", "070 Shake"]
+    # Unspaced slash artist names stay intact
+    assert split_artist_credits("KI/KI & AR/CO") == ["KI/KI", "AR/CO"]
+    # Leading feat./ft. markers and 2-letter country disambiguators are cleaned
+    assert split_artist_credits("feat. Pedro Costa") == ["Pedro Costa"]
+    assert split_artist_credits("Cherry (UA) & Iman (SE)") == ["Cherry", "Iman"]
+    # Balanced non-featured parentheticals are not broken mid-paren
+    assert split_artist_credits("Ian Asher & Olly Alexander (Years & Years)") == [
+        "Ian Asher",
+        "Olly Alexander (Years & Years)",
+    ]
+
+
+def test_stats_deduplicates_diacritic_and_symbol_artists_and_excludes_placeholder_songs(
+    tmp_path: Path,
+) -> None:
+    from app.artist_credits import canonical_artist_key
+
+    assert canonical_artist_key("Tiësto") == canonical_artist_key("Tiesto") == "tiesto"
+    assert (
+        canonical_artist_key("Third ≡ Party")
+        == canonical_artist_key("Third ☰ Party")
+        == canonical_artist_key("Third Party")
+        == "third party"
+    )
+    assert canonical_artist_key("Fred again..") == canonical_artist_key("Fred again…") == "fred again"
+
+    db = init_db(tmp_path / "canonical_dedupe.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="SetCanon01",
+            title="Festival Live Set 2026",
+            classification="live_set",
+            event_name="Ultra 2026",
+            duration_seconds=1800,
+            performing_djs=["Tiësto"],
+        )
+        _seed_track(conn, video_id="SetCanon01", start_seconds=0, artist="Tiësto", title="Adagio")
+        _seed_track(conn, video_id="SetCanon01", start_seconds=300, artist="Tiesto", title="Traffic")
+        _seed_track(
+            conn, video_id="SetCanon01", start_seconds=600, artist="Third ≡ Party", title="Free"
+        )
+        _seed_track(
+            conn, video_id="SetCanon01", start_seconds=900, artist="Third Party", title="Lions"
+        )
+        # Placeholder tracks should NOT inflate unique_songs
+        _seed_track(conn, video_id="SetCanon01", start_seconds=1200, artist="Tiësto", title="ID")
+        _seed_track(conn, video_id="SetCanon01", start_seconds=1500, artist="ID", title="ID")
+        _seed_listen(
+            conn,
+            video_id="SetCanon01",
+            listened_at="2026-07-01T20:00:00+00:00",
+            estimated_seconds=1800,
+        )
+        _seed_genre(conn, artist="Tiësto", tag="Trance", weight=1.0)
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+        # Only 2 canonical artists (Tiësto + Third Party), not 4!
+        assert wrapped.summary.unique_artists == 2
+        # Only 4 real unique songs (2 ID placeholders excluded), while total tracks_played stays 6
+        assert wrapped.summary.unique_songs == 4
+        assert wrapped.summary.tracks_played == 6
+
+        artists_by_name = {a.name: a.play_count for a in wrapped.top_artists}
+        assert artists_by_name["Tiësto"] == 3  # Adagio + Traffic + Tiësto ID
+        assert sum(
+            count for name, count in artists_by_name.items() if "third" in name.lower()
+        ) == 2
+        assert wrapped.top_genres[0].genre == "Trance"
+    finally:
+        conn.close()
+
+

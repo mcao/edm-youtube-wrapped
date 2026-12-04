@@ -92,8 +92,10 @@ describe('buildStorySlides', () => {
       kind: 'hours',
       accent: '18',
       stats: [
-        { label: 'sets played', value: '6' },
-        { label: 'tracks from setlists', value: '52' },
+        { label: 'unique sets', value: '6' },
+        { label: 'set listens', value: '14' },
+        { label: 'total songs heard', value: '52' },
+        { label: 'unique songs', value: '41' },
       ],
     })
 
@@ -135,9 +137,9 @@ describe('buildStorySlides', () => {
       title: '2025 in one hit',
       stats: [
         { label: 'hours', value: '18' },
-        { label: 'sets', value: '6' },
+        { label: 'unique sets', value: '6' },
         { label: 'artists', value: '23' },
-        { label: 'songs', value: '41' },
+        { label: 'unique songs', value: '41' },
       ],
       lines: [
         '#1 DJ · Charlotte de Witte',
@@ -148,7 +150,7 @@ describe('buildStorySlides', () => {
     })
   })
 
-  it('uses combined mode labels and tracks-in-rotation wording', () => {
+  it('uses combined mode labels and total-songs-heard wording', () => {
     const data = makeWrappedData({
       summary: {
         mode: 'combined',
@@ -186,8 +188,10 @@ describe('buildStorySlides', () => {
     expect(hours).toMatchObject({
       accent: '7.5',
       stats: [
-        { label: 'sets played', value: '4' },
-        { label: 'tracks in rotation', value: '68' },
+        { label: 'unique sets', value: '4' },
+        { label: 'total listens', value: '30' },
+        { label: 'total songs heard', value: '68' },
+        { label: 'unique songs', value: '55' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -249,7 +253,7 @@ describe('buildStorySlides', () => {
       accent: '42',
       stats: [
         { label: 'plays kept', value: '310' },
-        { label: 'tracks streamed', value: '310' },
+        { label: 'total songs streamed', value: '310' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -261,7 +265,7 @@ describe('buildStorySlides', () => {
         { label: 'hours', value: '42' },
         { label: 'plays', value: '310' },
         { label: 'artists', value: '48' },
-        { label: 'songs', value: '112' },
+        { label: 'unique songs', value: '112' },
       ],
       lines: ['#1 artist · Fred again..', '#1 song · Consciousness'],
       footnote: 'Spotify',
@@ -546,8 +550,10 @@ describe('buildStorySlides', () => {
       eyebrow: 'All platforms',
       accent: '85',
       stats: [
-        { label: 'sets played', value: '10' },
-        { label: 'tracks across platforms', value: '430' },
+        { label: 'unique sets', value: '10' },
+        { label: 'total listens', value: '520' },
+        { label: 'total songs heard', value: '430' },
+        { label: 'unique songs', value: '175' },
       ],
     })
     expect(slides.find((s) => s.id === 'top-artist')).toMatchObject({
@@ -562,5 +568,34 @@ describe('buildStorySlides', () => {
       title: '2026 in one hit',
       footnote: 'All Music',
     })
+  })
+
+  it('formats large summary counts with thousands separators on Hours and Recap slides', () => {
+    const data = makeWrappedData({
+      summary: {
+        mode: 'live_sets',
+        year: 2026,
+        total_hours: 498,
+        total_listens: 423,
+        sets_played: 86,
+        tracks_played: 13022,
+        unique_artists: 1210,
+        unique_songs: 1692,
+      },
+    })
+
+    const slides = buildStorySlides(data, 'live_sets')
+    expect(slides.find((s) => s.id === 'hours')?.stats).toEqual([
+      { label: 'unique sets', value: '86' },
+      { label: 'set listens', value: '423' },
+      { label: 'total songs heard', value: '13,022' },
+      { label: 'unique songs', value: '1,692' },
+    ])
+    expect(slides.find((s) => s.id === 'recap')?.stats).toEqual([
+      { label: 'hours', value: '498' },
+      { label: 'unique sets', value: '86' },
+      { label: 'artists', value: '1,210' },
+      { label: 'unique songs', value: '1,692' },
+    ])
   })
 })

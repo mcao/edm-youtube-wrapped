@@ -23,12 +23,17 @@ export function formatDuration(totalSeconds: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`
 }
 
+export function formatCount(n: number): string {
+  if (!Number.isFinite(n)) return '0'
+  return Math.round(n).toLocaleString('en-US')
+}
+
 export function formatPlays(n: number): string {
-  return n === 1 ? '1 play' : `${n} plays`
+  return n === 1 ? '1 play' : `${formatCount(n)} plays`
 }
 
 export function formatListens(n: number): string {
-  return n === 1 ? '1 listen' : `${n} listens`
+  return n === 1 ? '1 listen' : `${formatCount(n)} listens`
 }
 
 export function formatCompactHours(hours: number): string {

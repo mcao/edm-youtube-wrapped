@@ -10,6 +10,7 @@ from collections import defaultdict
 from ingest.gemini import clean_dj_name
 
 from .artist_credits import (
+    canonical_artist_key,
     clean_artist_credit_display,
     is_placeholder_name as _is_placeholder_name,
     split_artist_credits,
@@ -32,6 +33,14 @@ UMBRELLA_GENRES: frozenset[str] = frozenset({"Electronic", "Dance", "EDM", "Club
 UMBRELLA_GENRE_FACTOR = 0.25
 _UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_GENRES)
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
+
+
+def _is_placeholder_song(data: dict) -> bool:
+    """Return True when a song bucket is an unidentified placeholder like 'Artist - ID'."""
+    return _is_placeholder_name(data.get("title")) or (
+        _is_placeholder_name(data.get("artist"))
+        and _is_placeholder_name(data.get("title"))
+    )
 
 
 def _pick_best_display_name(display_counts: dict[str, int]) -> str:
@@ -199,7 +208,7 @@ def _genre_slices(
     # COLLATE NOCASE constraints cannot double-count an artist's genre weight.
     db_artist_tags: dict[str, dict[str, tuple[str, float]]] = defaultdict(dict)
     for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres ORDER BY id"):
-        artist_key = (g["artist"] or "").strip().lower()
+        artist_key = canonical_artist_key(g["artist"]) or (g["artist"] or "").strip().lower()
         if not artist_key:
             continue
         tag = (g["tag"] or "").strip()
@@ -344,7 +353,7 @@ def _genre_fallback_keys(
     split_set = set(split_keys)
     fallbacks: list[str] = []
     for candidate in (artist_display, (artist_raw or "").strip()):
-        key = candidate.strip().lower()
+        key = canonical_artist_key(candidate) or candidate.strip().lower()
         if key and key not in split_set and key not in fallbacks:
             fallbacks.append(key)
     return fallbacks
@@ -487,9 +496,12 @@ def _build_spotify_wrapped(
             for credit in split_artist_credits(artist_raw)
             if not _is_placeholder_name(credit)
         ]
+        split_keys: list[str] = []
         for credit in split_credits:
+            artist_key = canonical_artist_key(credit) or credit.lower()
+            split_keys.append(artist_key)
             ab = artist_agg.setdefault(
-                credit.lower(),
+                artist_key,
                 {
                     "display_counts": defaultdict(int),
                     "play_count": 0,
@@ -500,12 +512,14 @@ def _build_spotify_wrapped(
             ab["play_count"] += plays
             ab["total_seconds"] += secs
 
-        split_keys = [credit.lower() for credit in split_credits]
         genre_play_records.append(
             (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    unique_songs = sum(
+        1 for bucket in song_agg.values() if not _is_placeholder_song(bucket)
+    )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode="spotify")
 
     summary = SummaryStats(
@@ -516,7 +530,7 @@ def _build_spotify_wrapped(
         sets_played=0,
         tracks_played=tracks_played,
         unique_artists=len(artist_agg),
-        unique_songs=len(song_agg),
+        unique_songs=unique_songs,
     )
 
     top_artists = sorted(
@@ -545,13 +559,7 @@ def _build_spotify_wrapped(
                 sources=["spotify"],
             )
             for data in song_agg.values()
-            if not (
-                _is_placeholder_name(data["title"])
-                or (
-                    _is_placeholder_name(data["artist"])
-                    and _is_placeholder_name(data["title"])
-                )
-            )
+            if not _is_placeholder_song(data)
         ],
         key=lambda s: (s.play_count, s.total_seconds),
         reverse=True,
@@ -667,9 +675,12 @@ def build_wrapped(
             for credit in split_artist_credits(artist_raw)
             if not _is_placeholder_name(credit)
         ]
+        split_keys: list[str] = []
         for credit in split_credits:
+            artist_key = canonical_artist_key(credit) or credit.lower()
+            split_keys.append(artist_key)
             ab = artist_agg.setdefault(
-                credit.lower(),
+                artist_key,
                 {
                     "display_counts": defaultdict(int),
                     "play_count": 0,
@@ -682,7 +693,6 @@ def build_wrapped(
             ab["total_seconds"] += seconds
             ab["sources"].add(classification)
 
-        split_keys = [credit.lower() for credit in split_credits]
         genre_play_records.append(
             (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
@@ -800,6 +810,9 @@ def build_wrapped(
             )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    unique_songs = sum(
+        1 for bucket in song_agg.values() if not _is_placeholder_song(bucket)
+    )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode=mode)
 
     summary = SummaryStats(
@@ -810,7 +823,7 @@ def build_wrapped(
         sets_played=sets_played,
         tracks_played=tracks_played,
         unique_artists=len(artist_agg),
-        unique_songs=len(song_agg),
+        unique_songs=unique_songs,
     )
 
     set_rows = conn.execute(
@@ -985,13 +998,7 @@ def build_wrapped(
                 sources=_ordered_sources(data["sources"]),
             )
             for data in song_agg.values()
-            if not (
-                _is_placeholder_name(data["title"])
-                or (
-                    _is_placeholder_name(data["artist"])
-                    and _is_placeholder_name(data["title"])
-                )
-            )
+            if not _is_placeholder_song(data)
         ],
         key=lambda s: (s.play_count, s.total_seconds),
         reverse=True,

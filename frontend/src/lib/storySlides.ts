@@ -1,6 +1,7 @@
 import {
   badgeLabel,
   formatCompactHours,
+  formatCount,
   formatDuration,
   formatHours,
   formatListens,
@@ -68,20 +69,17 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       lines: ['hours listened'],
       stats: isSpotify
         ? [
-            { label: 'plays kept', value: String(summary.total_listens) },
-            { label: 'tracks streamed', value: String(summary.tracks_played) },
+            { label: 'plays kept', value: formatCount(summary.total_listens) },
+            { label: 'total songs streamed', value: formatCount(summary.tracks_played) },
           ]
         : [
-            { label: 'sets played', value: String(summary.sets_played) },
+            { label: 'unique sets', value: formatCount(summary.sets_played) },
             {
-              label:
-                mode === 'all'
-                  ? 'tracks across platforms'
-                  : mode === 'combined'
-                    ? 'tracks in rotation'
-                    : 'tracks from setlists',
-              value: String(summary.tracks_played),
+              label: mode === 'live_sets' ? 'set listens' : 'total listens',
+              value: formatCount(summary.total_listens),
             },
+            { label: 'total songs heard', value: formatCount(summary.tracks_played) },
+            { label: 'unique songs', value: formatCount(summary.unique_songs) },
           ],
     },
   ]
@@ -237,10 +235,10 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     stats: [
       { label: 'hours', value: formatHours(summary.total_hours) },
       ...(isSpotify
-        ? [{ label: 'plays', value: String(summary.total_listens) }]
-        : [{ label: 'sets', value: String(summary.sets_played) }]),
-      { label: 'artists', value: String(summary.unique_artists) },
-      { label: 'songs', value: String(summary.unique_songs) },
+        ? [{ label: 'plays', value: formatCount(summary.total_listens) }]
+        : [{ label: 'unique sets', value: formatCount(summary.sets_played) }]),
+      { label: 'artists', value: formatCount(summary.unique_artists) },
+      { label: 'unique songs', value: formatCount(summary.unique_songs) },
     ],
     lines: [
       topDj ? `#1 DJ · ${topDj.name}` : undefined,

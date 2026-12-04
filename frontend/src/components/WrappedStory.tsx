@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { useState } from 'react'
 import {
   badgeLabel,
+  formatCount,
   formatDuration,
   formatHours,
   formatListens,
@@ -153,36 +154,49 @@ export function WrappedStory({ data, mode }: { data: WrappedResponse; mode: Mode
           <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/10 pt-6 sm:border-l sm:border-t-0 sm:pl-8 sm:pt-0">
             {!isSpotify && (
               <div>
-                <p className="font-display text-4xl font-bold text-paper">{summary.sets_played}</p>
-                <p className="text-sm text-fog">sets played</p>
+                <p className="font-display text-4xl font-bold text-paper">
+                  {formatCount(summary.sets_played)}
+                </p>
+                <p className="text-sm text-fog">unique sets</p>
+                {summary.total_listens > 0 && (
+                  <p className="mt-0.5 text-xs text-fog/70">
+                    {formatListens(summary.total_listens)} total
+                  </p>
+                )}
               </div>
             )}
             <div>
-              <p className="font-display text-4xl font-bold text-paper">{summary.tracks_played}</p>
-              <p className="text-sm text-fog">
-                {isSpotify
-                  ? 'tracks streamed'
-                  : mode === 'all'
-                    ? 'tracks across platforms'
-                    : mode === 'combined'
-                      ? 'tracks in rotation'
-                      : 'tracks from setlists'}
+              <p className="font-display text-4xl font-bold text-paper">
+                {formatCount(summary.tracks_played)}
               </p>
+              <p className="text-sm text-fog">
+                {isSpotify ? 'total songs streamed' : 'total songs heard'}
+              </p>
+              {!isSpotify && (
+                <p className="mt-0.5 text-xs text-fog/70">incl. repeat listens</p>
+              )}
             </div>
             {isSpotify && (
               <div>
                 <p className="font-display text-4xl font-bold text-paper">
-                  {summary.total_listens}
+                  {formatCount(summary.total_listens)}
                 </p>
                 <p className="text-sm text-fog">plays kept (≥45s)</p>
               </div>
             )}
             <div>
-              <p className="font-display text-4xl font-bold text-paper">{summary.unique_artists}</p>
+              <p className="font-display text-4xl font-bold text-paper">
+                {formatCount(summary.unique_artists)}
+              </p>
               <p className="text-sm text-fog">unique artists</p>
+              {!isSpotify && (
+                <p className="mt-0.5 text-xs text-fog/70">incl. collabs &amp; vocalists</p>
+              )}
             </div>
             <div>
-              <p className="font-display text-4xl font-bold text-paper">{summary.unique_songs}</p>
+              <p className="font-display text-4xl font-bold text-paper">
+                {formatCount(summary.unique_songs)}
+              </p>
               <p className="text-sm text-fog">unique songs</p>
             </div>
           </div>

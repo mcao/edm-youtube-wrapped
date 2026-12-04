@@ -157,8 +157,13 @@ describe('WrappedStory', () => {
 
     // Summary stats
     expect(screen.getByText('13')).toBeInTheDocument() // 12.6 >= 10 -> "13"
+    expect(screen.getByText('unique sets')).toBeInTheDocument()
+    expect(screen.getByText('9 listens total')).toBeInTheDocument()
+    expect(screen.getByText('total songs heard')).toBeInTheDocument()
+    expect(screen.getByText('incl. repeat listens')).toBeInTheDocument()
     expect(screen.getByText('19')).toBeInTheDocument()
     expect(screen.getByText('unique artists')).toBeInTheDocument()
+    expect(screen.getByText('incl. collabs & vocalists')).toBeInTheDocument()
     expect(screen.getByText('44')).toBeInTheDocument()
     expect(screen.getByText('unique songs')).toBeInTheDocument()
 
@@ -194,7 +199,7 @@ describe('WrappedStory', () => {
     expect(screen.queryByText('Top 5 sets')).not.toBeInTheDocument()
     expect(screen.queryByText('Top 5 performing DJs')).not.toBeInTheDocument()
     expect(screen.queryByText('Top festivals & venues')).not.toBeInTheDocument()
-    expect(screen.getByText('tracks streamed')).toBeInTheDocument()
+    expect(screen.getByText('total songs streamed')).toBeInTheDocument()
     expect(screen.getByText('plays kept (≥45s)')).toBeInTheDocument()
     expect(screen.getByText('8.5')).toBeInTheDocument()
   })
@@ -397,7 +402,7 @@ describe('WrappedStory', () => {
     expect(
       screen.getByText('YouTube Live Sets + Songs + Spotify — your complete 2026 listening picture.'),
     ).toBeInTheDocument()
-    expect(screen.getByText('tracks across platforms')).toBeInTheDocument()
+    expect(screen.getByText('total songs heard')).toBeInTheDocument()
     expect(
       screen.getByText('How your 2026 YouTube and Spotify listening rose and peaked month by month.'),
     ).toBeInTheDocument()
