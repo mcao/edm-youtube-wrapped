@@ -1,0 +1,59 @@
+# One-command local demo: FastAPI backend + Vite-built frontend (nginx).
+# Secrets stay on the host — never baked into images.
+#
+#   cp .env.example .env   # optional for fixture demo; required for live API ingest
+#   docker compose up --build
+#
+# App: http://localhost:5173  |  API: http://localhost:8000/api/health
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+      # Frontend nginx shares this network namespace (see frontend.network_mode).
+      - "5173:80"
+    environment:
+      WRAPPED_DB_PATH: /app/var/wrapped.db
+    # Inject host env vars into the container process (Compose does not bake them into the image).
+    # `required: false` so fixture demo works before you create .env.
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Persist SQLite across restarts
+      - wrapped-data:/app/var
+      # Host fixtures / Takeout JSON (data/watch-history.json is gitignored)
+      - ./data:/app/data
+      # Optional API-key file mount (python-dotenv load_dotenv). Create .env first:
+      #   cp .env.example .env
+      # Uncomment the next line when .env exists on the host (bind-mount fails if missing):
+      # - ./.env:/app/.env:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    # Share backend network namespace so nginx can proxy /api → 127.0.0.1:8000
+    # without depending on cross-container bridge routing.
+    network_mode: "service:backend"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  wrapped-data:

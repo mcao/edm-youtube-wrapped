@@ -9,7 +9,61 @@ Monorepo:
 - `data/fixtures/` — synthetic Takeout + enrichment so demos run without Google Takeout
 - `wrapped.db` — SQLite cache (gitignored), created by ingest
 
-## Quick start (fixture demo)
+## Quick start (Docker Compose)
+
+One command runs the FastAPI API + the Vite-built frontend (nginx). Fixture data is seeded on first boot — **no API keys required** for the demo.
+
+```bash
+docker compose up --build
+```
+
+Open [http://localhost:5173](http://localhost:5173) (nginx serves the SPA and proxies `/api`). Direct API: [http://localhost:8000/api/health](http://localhost:8000/api/health).
+
+### Env file / API keys (never bake secrets into images)
+
+Secrets stay on the host. Images do **not** `COPY` `.env`, and `.dockerignore` excludes it.
+
+1. Copy the example file once:
+
+   ```bash
+   cp .env.example .env
+   # edit .env — add YOUTUBE_API_KEY / GEMINI_API_KEY when you need live ingest
+   ```
+
+2. Compose injects host `.env` into the backend process when the file exists (`env_file`, `required: false` so fixture demo still works without it).
+
+3. To also **mount** `.env` as a file (so `python-dotenv` `load_dotenv` sees `/app/.env` the same way as native runs), uncomment this volume under `backend` in `docker-compose.yml` after creating `.env`:
+
+   ```yaml
+   volumes:
+     - ./.env:/app/.env:ro
+   ```
+
+   Or pass an override without editing the file:
+
+   ```bash
+   docker compose run --rm \
+     --env-file .env \
+     -v "$(pwd)/.env:/app/.env:ro" \
+     backend python -m ingest --input /app/data/watch-history.json
+   ```
+
+Re-ingest with live APIs (keys from the mounted / injected `.env`):
+
+```bash
+# drop Takeout at data/watch-history.json first
+docker compose run --rm --env-file .env backend \
+  python -m ingest --input /app/data/watch-history.json
+```
+
+Stop / reset:
+
+```bash
+docker compose down
+docker compose down -v   # also drop the SQLite volume
+```
+
+## Quick start (native fixture demo)
 
 ### 1. Backend
 
@@ -43,7 +97,7 @@ Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` → `ht
 
 ## Environment variables
 
-Copy `.env.example` → `.env` (never commit real keys):
+Copy `.env.example` → `.env` (never commit real keys; never bake them into Docker images):
 
 | Variable | Used for |
 |----------|----------|
@@ -53,7 +107,7 @@ Copy `.env.example` → `.env` (never commit real keys):
 Optional:
 
 - `MUSICBRAINZ_USER_AGENT` — override the MusicBrainz User-Agent (default identifies this app; **no API key** — MusicBrainz requires a meaningful UA and ~1 req/s)
-- `WRAPPED_DB_PATH` — override SQLite path (default: repo-root `wrapped.db`)
+- `WRAPPED_DB_PATH` — override SQLite path (default: repo-root `wrapped.db`; Compose uses `/app/var/wrapped.db`)
 - `WATCH_HISTORY_PATH` — documented default Takeout path: `data/watch-history.json`
 
 ## Ingest CLI
@@ -108,11 +162,14 @@ Story sections: total hours, top sets, top DJs, top artists, top songs (with liv
 backend/
   app/           # FastAPI + stats
   ingest/        # CLI + enrichment modules
+  Dockerfile
+  docker-entrypoint.sh
   requirements.txt
-frontend/        # Vite React app
+frontend/        # Vite React app (+ nginx Dockerfile for Compose)
 data/
   fixtures/      # synthetic Takeout + enrichment
   watch-history.json   # your real Takeout (gitignored)
+docker-compose.yml
 .env.example
-wrapped.db       # generated (gitignored)
+wrapped.db       # generated (gitignored; Compose uses a named volume)
 ```
