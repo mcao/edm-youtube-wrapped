@@ -37,6 +37,18 @@ export interface TopArtist {
   sources: string[]
 }
 
+export interface SongVersion {
+  label: string
+  remix_artist: string | null
+  artist: string
+  title: string
+  play_count: number
+  total_seconds: number
+  is_master: boolean
+  badge: SongBadge
+  sources?: string[]
+}
+
 export interface TopSong {
   artist: string
   title: string
@@ -45,6 +57,9 @@ export interface TopSong {
   total_seconds: number
   badge: SongBadge
   sources?: string[]
+  remix_count?: number
+  version_count?: number
+  versions?: SongVersion[]
 }
 
 export interface GenreSlice {

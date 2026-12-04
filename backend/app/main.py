@@ -423,6 +423,13 @@ def wrapped(
         le=2100,
         description="Optional 4-digit year filter (e.g. 2025 or 2026)",
     ),
+    include_featured: bool = Query(
+        default=False,
+        description=(
+            "When false (default), count only primary artists per track; "
+            "when true, also include featured / secondary artists (e.g. ft. vocalists)."
+        ),
+    ),
     conn: sqlite3.Connection = Depends(get_db),
 ) -> WrappedResponse:
     try:
@@ -450,7 +457,7 @@ def wrapped(
                 status_code=404,
                 detail="No listens in wrapped.db. Run: python -m ingest --fixture",
             )
-        return build_wrapped(conn, mode, year=year)
+        return build_wrapped(conn, mode, year=year, include_featured=include_featured)
     except sqlite3.Error as exc:
         logger.exception("Database error in /api/wrapped (%s): %s", type(exc).__name__, exc)
         raise HTTPException(

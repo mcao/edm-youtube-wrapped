@@ -93,9 +93,8 @@ describe('buildStorySlides', () => {
       accent: '18',
       stats: [
         { label: 'unique sets', value: '6' },
-        { label: 'set listens', value: '14' },
-        { label: 'total songs heard', value: '52' },
         { label: 'unique songs', value: '41' },
+        { label: 'unique artists', value: '23' },
       ],
     })
 
@@ -150,7 +149,7 @@ describe('buildStorySlides', () => {
     })
   })
 
-  it('uses combined mode labels and total-songs-heard wording', () => {
+  it('uses combined mode labels and unique-first Slide 2 stats', () => {
     const data = makeWrappedData({
       summary: {
         mode: 'combined',
@@ -189,9 +188,8 @@ describe('buildStorySlides', () => {
       accent: '7.5',
       stats: [
         { label: 'unique sets', value: '4' },
-        { label: 'total listens', value: '30' },
-        { label: 'total songs heard', value: '68' },
         { label: 'unique songs', value: '55' },
+        { label: 'unique artists', value: '29' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -253,7 +251,8 @@ describe('buildStorySlides', () => {
       accent: '42',
       stats: [
         { label: 'plays kept', value: '310' },
-        { label: 'total songs streamed', value: '310' },
+        { label: 'unique songs', value: '112' },
+        { label: 'unique artists', value: '48' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -551,9 +550,8 @@ describe('buildStorySlides', () => {
       accent: '85',
       stats: [
         { label: 'unique sets', value: '10' },
-        { label: 'total listens', value: '520' },
-        { label: 'total songs heard', value: '430' },
         { label: 'unique songs', value: '175' },
+        { label: 'unique artists', value: '64' },
       ],
     })
     expect(slides.find((s) => s.id === 'top-artist')).toMatchObject({
@@ -579,23 +577,22 @@ describe('buildStorySlides', () => {
         total_listens: 423,
         sets_played: 86,
         tracks_played: 13022,
-        unique_artists: 1210,
-        unique_songs: 1692,
+        unique_artists: 1028,
+        unique_songs: 1477,
       },
     })
 
     const slides = buildStorySlides(data, 'live_sets')
     expect(slides.find((s) => s.id === 'hours')?.stats).toEqual([
       { label: 'unique sets', value: '86' },
-      { label: 'set listens', value: '423' },
-      { label: 'total songs heard', value: '13,022' },
-      { label: 'unique songs', value: '1,692' },
+      { label: 'unique songs', value: '1,477' },
+      { label: 'unique artists', value: '1,028' },
     ])
     expect(slides.find((s) => s.id === 'recap')?.stats).toEqual([
       { label: 'hours', value: '498' },
       { label: 'unique sets', value: '86' },
-      { label: 'artists', value: '1,210' },
-      { label: 'unique songs', value: '1,692' },
+      { label: 'artists', value: '1,028' },
+      { label: 'unique songs', value: '1,477' },
     ])
   })
 })

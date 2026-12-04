@@ -34,8 +34,12 @@ function toApiError(err: unknown): ApiError {
   return new ApiError('Unexpected error while loading wrapped stats.', 'server')
 }
 
-function makeCacheKey(mode: Mode, selectedYear: number | undefined): string {
-  return `${mode}:${selectedYear ?? 'default'}`
+function makeCacheKey(
+  mode: Mode,
+  selectedYear: number | undefined,
+  includeFeatured: boolean,
+): string {
+  return `${mode}:${selectedYear ?? 'default'}:${includeFeatured ? 'featured' : 'primary'}`
 }
 
 function normalizeAvailableYears(years?: number[]): number[] {
@@ -50,6 +54,7 @@ export default function App() {
   const [availableModes, setAvailableModes] = useState<Mode[]>(DEFAULT_MODES)
   const [availableYears, setAvailableYears] = useState<number[]>([])
   const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined)
+  const [includeFeatured, setIncludeFeatured] = useState(false)
   const cacheRef = useRef<Record<string, WrappedResponse>>({})
   const [cachedByKey, setCachedByKey] = useState<Record<string, WrappedResponse>>({})
   const [errorsByKey, setErrorsByKey] = useState<Record<string, ApiError>>({})
@@ -58,7 +63,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false)
   const yearSelectId = useId()
 
-  const cacheKey = makeCacheKey(mode, selectedYear)
+  const cacheKey = makeCacheKey(mode, selectedYear, includeFeatured)
   const data = cachedByKey[cacheKey] ?? null
   const error = data ? null : (errorsByKey[cacheKey] ?? null)
   const loading = !data && !error
@@ -104,12 +109,12 @@ export default function App() {
     if (cacheRef.current[cacheKey]) return
 
     const controller = new AbortController()
-    fetchWrapped(mode, controller.signal, selectedYear)
+    fetchWrapped(mode, controller.signal, selectedYear, includeFeatured)
       .then((payload) => {
         cacheRef.current[cacheKey] = payload
         const resolvedYearKey =
           selectedYear === undefined && typeof payload.summary.year === 'number'
-            ? makeCacheKey(mode, payload.summary.year)
+            ? makeCacheKey(mode, payload.summary.year, includeFeatured)
             : null
         if (resolvedYearKey) {
           cacheRef.current[resolvedYearKey] = payload
@@ -137,7 +142,7 @@ export default function App() {
     return () => {
       controller.abort()
     }
-  }, [cacheKey, mode, selectedYear, retryNonce])
+  }, [cacheKey, mode, selectedYear, includeFeatured, retryNonce])
 
   function handleRetry() {
     delete cacheRef.current[cacheKey]
@@ -317,7 +322,12 @@ export default function App() {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.35 }}
               >
-                <WrappedStory data={data} mode={mode} />
+                <WrappedStory
+                  data={data}
+                  mode={mode}
+                  includeFeatured={includeFeatured}
+                  onToggleIncludeFeatured={setIncludeFeatured}
+                />
               </motion.div>
             )}
           </AnimatePresence>

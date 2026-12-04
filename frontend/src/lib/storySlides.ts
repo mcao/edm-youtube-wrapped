@@ -70,16 +70,13 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       stats: isSpotify
         ? [
             { label: 'plays kept', value: formatCount(summary.total_listens) },
-            { label: 'total songs streamed', value: formatCount(summary.tracks_played) },
+            { label: 'unique songs', value: formatCount(summary.unique_songs) },
+            { label: 'unique artists', value: formatCount(summary.unique_artists) },
           ]
         : [
             { label: 'unique sets', value: formatCount(summary.sets_played) },
-            {
-              label: mode === 'live_sets' ? 'set listens' : 'total listens',
-              value: formatCount(summary.total_listens),
-            },
-            { label: 'total songs heard', value: formatCount(summary.tracks_played) },
             { label: 'unique songs', value: formatCount(summary.unique_songs) },
+            { label: 'unique artists', value: formatCount(summary.unique_artists) },
           ],
     },
   ]

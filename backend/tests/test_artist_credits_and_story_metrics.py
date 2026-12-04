@@ -235,17 +235,28 @@ def test_stats_collab_splitting_preserves_song_display_and_genre_fallback(
 
         wrapped = build_wrapped(conn, "live_sets")
 
-        # Top artists credits each individual split artist (and protects Matisse & Sadko)
+        # Default (include_featured=False): counts primary artists only (excludes ft. John Martin)
         artist_map = {a.name: a for a in wrapped.top_artists}
         assert set(artist_map.keys()) == {
+            "Martin Garrix",
+            "Matisse & Sadko",
+            "Zedd",
+            "Knock2",
+        }
+        assert artist_map["Martin Garrix"].play_count == 1
+        assert artist_map["Matisse & Sadko"].play_count == 1
+        assert wrapped.summary.unique_artists == 4
+
+        # Opt-in (include_featured=True): includes featured vocalist John Martin
+        wrapped_with_featured = build_wrapped(conn, "live_sets", include_featured=True)
+        assert {a.name for a in wrapped_with_featured.top_artists} == {
             "Martin Garrix",
             "Matisse & Sadko",
             "John Martin",
             "Zedd",
             "Knock2",
         }
-        assert artist_map["Martin Garrix"].play_count == 1
-        assert artist_map["Matisse & Sadko"].play_count == 1
+        assert wrapped_with_featured.summary.unique_artists == 5
 
         # TopSong keeps original clean collab display string!
         song_map = {s.title: s for s in wrapped.top_songs}
@@ -925,5 +936,142 @@ def test_stats_deduplicates_diacritic_and_symbol_artists_and_excludes_placeholde
         assert wrapped.top_genres[0].genre == "Trance"
     finally:
         conn.close()
+
+
+def test_split_primary_and_featured_artists_separates_vocalists_and_mashups() -> None:
+    from app.artist_credits import split_primary_and_featured_artists
+
+    primaries, featured = split_primary_and_featured_artists(
+        "Martin Garrix & Third ≡ Party ft. Oaks & Declan J Donovan"
+    )
+    assert primaries == ["Martin Garrix", "Third ≡ Party"]
+    assert featured == ["Oaks", "Declan J Donovan"]
+
+    # Mashups keep both halves' producers as primary while separating ft. vocalists
+    m_primaries, m_featured = split_primary_and_featured_artists(
+        "Martin Garrix & Mesto ft. WILHELM w/ Benny Benassi pres. The Biz"
+    )
+    assert m_primaries == ["Martin Garrix", "Mesto", "Benny Benassi", "The Biz"]
+    assert m_featured == ["WILHELM"]
+
+    # Parenthesized featured credits also go to featured
+    p_primaries, p_featured = split_primary_and_featured_artists("John Summit (feat. Hayla)")
+    assert p_primaries == ["John Summit"]
+    assert p_featured == ["Hayla"]
+
+
+def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20(
+    tmp_path: Path,
+) -> None:
+    db = init_db(tmp_path / "remix_master_and_top20.db")
+    conn = connect(db)
+    try:
+        # Create 22 live sets so we verify top_sets / top_djs / top_artists / top_songs cap at 20
+        for idx in range(1, 23):
+            vid = f"SetTop{idx:02d}"
+            dj = f"DJ Headliner {idx:02d}"
+            _seed_video(
+                conn,
+                video_id=vid,
+                title=f"{dj} @ Festival {idx:02d} 2026",
+                classification="live_set",
+                event_name=f"Festival {idx:02d} 2026",
+                duration_seconds=1800,
+                performing_djs=[dj],
+            )
+            _seed_track(
+                conn,
+                video_id=vid,
+                start_seconds=0,
+                artist=f"Producer {idx:02d}",
+                title=f"Anthem {idx:02d}",
+            )
+            _seed_listen(
+                conn,
+                video_id=vid,
+                listened_at=f"2026-07-{min(idx, 28):02d}T{idx % 24:02d}:00:00+00:00",
+                estimated_seconds=1800,
+            )
+
+        # Seed Cinema across 3 versions where Skrillex Remix (6 plays) beats Original (2 plays) & VIP (1 play)
+        _seed_video(
+            conn,
+            video_id="SetCinema",
+            title="Skrillex @ Red Rocks 2026",
+            classification="live_set",
+            event_name="Red Rocks 2026",
+            duration_seconds=3600,
+            performing_djs=["Skrillex"],
+        )
+        _seed_track(
+            conn,
+            video_id="SetCinema",
+            start_seconds=0,
+            artist="Benny Benassi ft. Gary Go",
+            title="Cinema",
+            remix_artist="Skrillex",
+        )
+        _seed_track(
+            conn,
+            video_id="SetCinema",
+            start_seconds=300,
+            artist="Benny Benassi ft. Gary Go",
+            title="Cinema",
+            remix_artist="Skrillex Remix",
+        )
+        _seed_track(
+            conn,
+            video_id="SetCinema",
+            start_seconds=600,
+            artist="Benny Benassi ft. Gary Go",
+            title="Cinema",
+            remix_artist=None,
+        )
+        _seed_track(
+            conn,
+            video_id="SetCinema",
+            start_seconds=900,
+            artist="Benny Benassi",
+            title="Cinema (Acappella)",
+            remix_artist="Luca Lush",
+        )
+        # 3 listens of SetCinema -> Skrillex Remix gets 6 plays (2 cues x 3), Original gets 3, Luca Lush gets 3
+        for day in (1, 2, 3):
+            _seed_listen(
+                conn,
+                video_id="SetCinema",
+                listened_at=f"2026-08-0{day}T21:00:00+00:00",
+                estimated_seconds=1800,
+            )
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+        assert len(wrapped.top_sets) == 20
+        assert len(wrapped.top_djs) == 20
+        assert len(wrapped.top_artists) == 20
+        assert len(wrapped.top_songs) == 20
+
+        cinema = wrapped.top_songs[0]
+        assert cinema.title == "Cinema"
+        # Dominant Skrillex remix is promoted to Master!
+        assert cinema.remix_artist in {"Skrillex", "Skrillex Remix"}
+        assert cinema.play_count == 12
+        assert cinema.version_count == 3
+        assert cinema.remix_count == 2
+        assert cinema.versions[0].is_master is True
+        assert cinema.versions[0].label == "Skrillex Remix"
+        assert cinema.versions[0].play_count == 6
+        assert {v.label for v in cinema.versions} == {
+            "Skrillex Remix",
+            "Original",
+            "Luca Lush Remix",
+        }
+        # Gary Go (ft.) excluded by default, included with include_featured=True
+        assert all(a.name != "Gary Go" for a in wrapped.top_artists)
+        wrapped_feat = build_wrapped(conn, "live_sets", include_featured=True)
+        assert any(a.name == "Gary Go" for a in wrapped_feat.top_artists)
+    finally:
+        conn.close()
+
 
 

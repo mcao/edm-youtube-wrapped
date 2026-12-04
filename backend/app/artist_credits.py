@@ -287,6 +287,86 @@ def _clean_credit_fragment(fragment: str) -> str:
     return _WHITESPACE_RE.sub(" ", text)
 
 
+_MASHUP_SPLIT_RE = re.compile(r"\s+(?:vs\.?|w/)\s+", re.IGNORECASE)
+_BARE_FEAT_SPLIT_RE = re.compile(r"\s+(?:featuring|feat\.?|ft\.?)\s+", re.IGNORECASE)
+
+
+def split_primary_and_featured_artists(raw: str | None) -> tuple[list[str], list[str]]:
+    """Split a credit string into ``(primary_artists, featured_artists)``.
+
+    Featured / secondary credits (``ft.``, ``feat.``, ``featuring``, and parenthesized
+    ``(feat. ...)`` / ``[ft. ...]`` / ``(with ...)``) are separated from primary artists
+    so Wrapped can count primary artists by default while letting users opt in to
+    secondary credits. Mashup halves (``vs.``, ``w/``) are evaluated independently so
+    ``Martin Garrix & Mesto ft. WILHELM w/ Benny Benassi`` keeps ``Benny Benassi`` as a
+    primary artist and ``WILHELM`` as featured.
+    """
+    cleaned = clean_artist_credit_display(raw)
+    if not cleaned:
+        return [], []
+
+    # Protect known duo/stylized names before splitting mashups
+    protected_tokens: list[str] = []
+
+    def _stash(match: re.Match[str]) -> str:
+        idx = len(protected_tokens)
+        protected_tokens.append(match.group(0).strip())
+        return f"{_SENTINEL_PREFIX}{idx}{_SENTINEL_SUFFIX}"
+
+    def _restore(text: str) -> str:
+        prev = None
+        cur = text
+        while cur != prev:
+            prev = cur
+            cur = _SENTINEL_RE.sub(lambda m: protected_tokens[int(m.group(1))], cur)
+        return cur
+
+    masked = _PROTECTED_RE.sub(_stash, cleaned)
+    chunks = _MASHUP_SPLIT_RE.split(masked)
+
+    primaries: list[str] = []
+    featured: list[str] = []
+    primary_seen: set[str] = set()
+    featured_seen: set[str] = set()
+
+    for chunk in chunks:
+        paren_feat_chunks: list[str] = []
+
+        def _capture_paren_feat(match: re.Match[str]) -> str:
+            paren_feat_chunks.append(_restore(match.group(1)))
+            return ""
+
+        without_paren_feat = _PAREN_FEAT_RE.sub(_capture_paren_feat, chunk)
+        feat_match = _BARE_FEAT_SPLIT_RE.search(without_paren_feat)
+        if feat_match:
+            primary_raw = _restore(without_paren_feat[: feat_match.start()])
+            trailing_feat_raw = _restore(without_paren_feat[feat_match.end() :])
+            featured_sources = [trailing_feat_raw, *paren_feat_chunks]
+        else:
+            primary_raw = _restore(without_paren_feat)
+            featured_sources = paren_feat_chunks
+
+        chunk_primaries = split_artist_credits(primary_raw)
+        for credit in chunk_primaries:
+            key = canonical_artist_key(credit) or credit.lower()
+            if key not in primary_seen:
+                primary_seen.add(key)
+                primaries.append(credit)
+
+        for feat_src in featured_sources:
+            for credit in split_artist_credits(feat_src):
+                key = canonical_artist_key(credit) or credit.lower()
+                if key not in primary_seen and key not in featured_seen:
+                    featured_seen.add(key)
+                    featured.append(credit)
+
+    # Edge case: credit had only featured markers (e.g. "feat. Pedro Costa")
+    if not primaries and featured:
+        return featured, []
+
+    return primaries, featured
+
+
 def split_artist_credits(raw: str | None) -> list[str]:
     """Split a collaboration/featured artist string into individual artist names.
 
