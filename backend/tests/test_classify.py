@@ -23,6 +23,20 @@ from ingest.classify import classify_video, is_live_set, is_song_like, is_yt_mus
         ("Live Set Festival Mix", "", None, False),
         # Keywords required even with long duration
         ("Chill piano study music 3 hours", "relaxing", 3 * 3600, False),
+        # H5: Word-boundary false-positive regressions (all > 25m)
+        ("Daft Punk - One More Time (Extended Remix) 1 Hour Loop", "", 60 * 60, False),
+        ("Top 100 Remixes Compilation", "Best remixed tracks", 60 * 60, False),
+        ("Audio Mixer Tutorial for Beginners", "premix setup", 45 * 60, False),
+        ("4K Ultra HD Nature Documentary", "Ultra HD 60fps", 50 * 60, False),
+        ("Ultra Wide Monitor Deep Dive Review", "Ultra-HD display", 40 * 60, False),
+        ("Ultra Relaxing Rain Sounds 3 Hours", "", 3 * 3600, False),
+        ("MedCare Healthcare Podcast Episode 12", "", 55 * 60, False),
+        ("B2B2C SaaS Growth Strategy Webinar", "", 60 * 60, False),
+        # Valid Ultra festival contexts still match
+        ("Carl Cox @ Ultra", "", 60 * 60, True),
+        ("Hardwell - Ultra Miami 2026", "", 60 * 60, True),
+        ("Sara Landry", "Hard techno takeover at Ultra.", 60 * 60, True),
+        ("Armin van Buuren - Ultra Europe 2026", "", 60 * 60, True),
     ],
 )
 def test_is_live_set_rules(title, description, duration, expected):

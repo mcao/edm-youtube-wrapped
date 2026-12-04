@@ -24,6 +24,27 @@ def parse_iso_duration(value: str | None) -> int | None:
     return hours * 3600 + minutes * 60 + seconds
 
 
+def _extract_youtube_error_reasons(resp: httpx.Response) -> set[str]:
+    """Return YouTube Data API v3 error.errors[*].reason values if present."""
+    try:
+        payload = resp.json()
+    except Exception:
+        return set()
+    if not isinstance(payload, dict):
+        return set()
+    err = payload.get("error")
+    if not isinstance(err, dict):
+        return set()
+    errors = err.get("errors")
+    if not isinstance(errors, list):
+        return set()
+    return {
+        str(item.get("reason"))
+        for item in errors
+        if isinstance(item, dict) and item.get("reason")
+    }
+
+
 def fetch_videos(
     video_ids: list[str],
     api_key: str,
@@ -37,6 +58,7 @@ def fetch_videos(
 
     owns = client is None
     http = client or httpx.Client(timeout=30.0)
+    headers = {"X-Goog-Api-Key": api_key}
     try:
         for i in range(0, len(video_ids), 50):
             batch = video_ids[i : i + 50]
@@ -45,8 +67,8 @@ def fetch_videos(
                 params={
                     "part": "snippet,contentDetails",
                     "id": ",".join(batch),
-                    "key": api_key,
                 },
+                headers=headers,
             )
             resp.raise_for_status()
             for item in resp.json().get("items", []):
@@ -82,6 +104,7 @@ def fetch_top_comments(
 ) -> list[str]:
     owns = client is None
     http = client or httpx.Client(timeout=30.0)
+    headers = {"X-Goog-Api-Key": api_key}
     try:
         resp = http.get(
             "https://www.googleapis.com/youtube/v3/commentThreads",
@@ -91,12 +114,14 @@ def fetch_top_comments(
                 "order": "relevance",
                 "maxResults": max_results,
                 "textFormat": "plainText",
-                "key": api_key,
             },
+            headers=headers,
         )
         if resp.status_code == 403:
-            # Comments disabled
-            return []
+            reasons = _extract_youtube_error_reasons(resp)
+            if "commentsDisabled" in reasons:
+                return []
+            resp.raise_for_status()
         resp.raise_for_status()
         comments: list[str] = []
         for item in resp.json().get("items", []):
@@ -120,30 +145,54 @@ TIMESTAMP_LINE_RE = re.compile(
     re.MULTILINE,
 )
 
+MIN_TRACKLIST_TIMESTAMPS = 3
+
+
+def _timestamp_stats(text: str) -> tuple[int, int]:
+    """Return (timestamp_count, max_timestamp_seconds) for matching timestamp lines."""
+    matches = list(TIMESTAMP_LINE_RE.finditer(text or ""))
+    if not matches:
+        return 0, -1
+    maxima = 0
+    for m in matches:
+        h = int(m.group("h"))
+        mi = int(m.group("m"))
+        s = int(m.group("s") or 0)
+        # Ambiguous mm:ss vs hh:mm — treat 2-part as mm:ss if no seconds group
+        if m.group("s") is None:
+            total = h * 60 + mi
+        else:
+            total = h * 3600 + mi * 60 + s
+        maxima = max(maxima, total)
+    return len(matches), maxima
+
 
 def pick_timestamp_source(description: str, comments: list[str]) -> str:
-    """Prefer description if it has timestamps; else highest-timestamp comment."""
-    if TIMESTAMP_LINE_RE.search(description or ""):
-        return description
+    """Pick the richest timestamp source (description or comment) with >= 3 timestamps."""
+    desc = description or ""
+    desc_count, _ = _timestamp_stats(desc)
 
-    best = ""
-    best_max = -1
+    best_comment = ""
+    best_comment_count = 0
+    best_comment_max = -1
     for comment in comments:
-        matches = list(TIMESTAMP_LINE_RE.finditer(comment))
-        if not matches:
+        count, maxima = _timestamp_stats(comment)
+        if count < MIN_TRACKLIST_TIMESTAMPS:
             continue
-        maxima = 0
-        for m in matches:
-            h = int(m.group("h"))
-            mi = int(m.group("m"))
-            s = int(m.group("s") or 0)
-            # Ambiguous mm:ss vs hh:mm — treat 2-part as mm:ss if first < 60 and no seconds group
-            if m.group("s") is None:
-                total = h * 60 + mi
-            else:
-                total = h * 3600 + mi * 60 + s
-            maxima = max(maxima, total)
-        if maxima > best_max:
-            best_max = maxima
-            best = comment
-    return best or description or ""
+        if (count, maxima) > (best_comment_count, best_comment_max):
+            best_comment_count = count
+            best_comment_max = maxima
+            best_comment = comment
+
+    desc_valid = desc_count >= MIN_TRACKLIST_TIMESTAMPS
+    comment_valid = best_comment_count >= MIN_TRACKLIST_TIMESTAMPS
+
+    if desc_valid and comment_valid:
+        if best_comment_count > desc_count:
+            return best_comment
+        return desc
+    if desc_valid:
+        return desc
+    if comment_valid:
+        return best_comment
+    return ""
