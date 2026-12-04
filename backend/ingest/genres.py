@@ -290,6 +290,8 @@ def fetch_gemini_artist_tags(
         from google import genai
         from google.genai import types
 
+        from ingest.gemini import DEFAULT_GEMINI_LITE_MODEL, resolve_gemini_model
+
         client = genai.Client(api_key=key)
         prompt = (
             "Pick up to 5 music genre labels for this artist from the allowlist only.\n"
@@ -299,8 +301,8 @@ def fetch_gemini_artist_tags(
             f"{hint_block}"
         )
         response = client.models.generate_content(
-            # Lite model for cheap allowlist classification (live-set parse stays on flash).
-            model="gemini-2.0-flash-lite",
+            # Lite default for cheap allowlist classification; GEMINI_MODEL overrides both paths.
+            model=resolve_gemini_model(DEFAULT_GEMINI_LITE_MODEL),
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",

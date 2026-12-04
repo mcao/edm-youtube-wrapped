@@ -49,6 +49,7 @@ Copy `.env.example` → `.env` (never commit real keys):
 |----------|----------|
 | `YOUTUBE_API_KEY` | YouTube Data API v3 — snippet, contentDetails, top comments |
 | `GEMINI_API_KEY` | Gemini structured outputs for live-set DJs / event / tracklist **and** genre allowlist fallback |
+| `GEMINI_MODEL` | Optional Gemini model id override (applies to live-set parse **and** genre classify). When unset: `gemini-3.8-flash` for live sets, `gemini-3.5-flash-lite` for genres. Do not use shut-down `gemini-2.0-flash` / `gemini-2.0-flash-lite`. |
 
 Optional:
 
