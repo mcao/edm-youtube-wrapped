@@ -90,9 +90,12 @@ python -m ingest --input ../data/watch-history.json --offline
 
 1. Load `watch-history.json`, keep **2026** entries, estimate listen duration from consecutive timestamp deltas, drop listens estimated **&lt; 45s**
 2. YouTube Data API — unique video IDs → snippet + contentDetails + top comments (cached in SQLite)
-3. Classify:
-   - `live_set` — duration **&gt; 25m** AND title/description matches live set / festival / mix keywords
-   - `yt_music` — header `YouTube Music` **or** `music.youtube.com` URL, AND duration **&lt; 12m**
+3. Classify (no extra API calls — uses Takeout header/URL + existing `videos.list` snippet fields):
+   - `live_set` — duration **&gt; 25m** AND title/description matches live set / festival / mix keywords (**wins first**)
+   - `yt_music` (song-like) — duration **&lt; 12m** AND any of:
+     - Takeout header `YouTube Music` / `music.youtube.com` URL
+     - `snippet.categoryId == 10` (Music) from the existing videos fetch
+     - strong channel heuristics: `*VEVO` or `* - Topic`
 4. Live sets — timestamps from description (or highest-timestamp top comment) → Gemini structured parse (`performing_djs`, `event_name`, `tracks`)
 5. Genres — **MusicBrainz** artist `genres`+`tags` (normalized via `GENRE_ALIASES`); if empty/weak (&lt;2 tags), **Gemini** allowlist classify; else fixture offline
 6. Persist everything in `wrapped.db`; re-runs **skip** already-fetched YouTube / Gemini / genre work
@@ -113,9 +116,9 @@ See also `data/fixtures/README.md`.
 Prominent toggle:
 
 - **YouTube Live Sets Only** → `mode=live_sets`
-- **Live Sets + YT Music** → `mode=combined`
+- **Live Sets + Songs** → `mode=combined` (includes `yt_music` song-like videos)
 
-Story sections: total hours, top sets, top DJs, top artists, top songs (with live / YT Music / both badges), genre chart.
+Story sections: total hours, top sets, top DJs, top artists, top songs (with live / song / both badges), genre chart.
 
 ## Project layout
 

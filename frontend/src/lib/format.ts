@@ -12,7 +12,8 @@ export function badgeLabel(badge: 'live_sets' | 'yt_music' | 'both'): string {
     case 'live_sets':
       return 'Live sets'
     case 'yt_music':
-      return 'YT Music'
+      // yt_music = song-like bucket (YT Music + Music category + VEVO/Topic)
+      return 'Song'
     case 'both':
       return 'Both'
   }

@@ -5,7 +5,7 @@ Synthetic Google Takeout + enrichment used for local demos and tests **without**
 | File | Purpose |
 |------|---------|
 | `watch-history.json` | Fake Takeout watch history (year 2026) |
-| `enrichment.json` | Pre-baked YouTube metadata, live-set parses, genre tags (offline fallback) |
+| `enrichment.json` | Pre-baked YouTube metadata (`category_id`, durations, live-set parses, genre tags) for offline fallback |
 
 ## Usage
 

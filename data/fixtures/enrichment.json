@@ -4,6 +4,7 @@
       "title": "Charlotte de Witte @ Awakenings Festival 2026",
       "description": "Full techno live set from Awakenings Festival.\n\n00:00 Charlotte de Witte - Rave The Planet\n08:12 Amelie Lens - Force\n16:40 Reinier Zonneveld - Things We Might Have Said\n25:05 Charlotte de Witte - High Tonight\n34:20 Alignment - Shadowman\n42:55 I Hate Models - Daydream\n51:30 Charlotte de Witte - Formula (Live Edit)",
       "channel_title": "Awakenings",
+      "category_id": "10",
       "duration_seconds": 5400,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
       "live_set_parse": {
@@ -119,6 +120,7 @@
       "title": "Air Up There",
       "description": "Official audio",
       "channel_title": "John Summit",
+      "category_id": "10",
       "duration_seconds": 215,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     },
@@ -126,6 +128,7 @@
       "title": "Eat Your Man",
       "description": "Official audio",
       "channel_title": "Dom Dolla",
+      "category_id": "10",
       "duration_seconds": 198,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     },
@@ -133,6 +136,7 @@
       "title": "Saving Up",
       "description": "Official audio",
       "channel_title": "Dom Dolla",
+      "category_id": "10",
       "duration_seconds": 204,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     },
@@ -140,6 +144,7 @@
       "title": "Strange World",
       "description": "Official audio",
       "channel_title": "Sara Landry",
+      "category_id": "10",
       "duration_seconds": 231,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     },
@@ -147,13 +152,31 @@
       "title": "No Cap",
       "description": "Official audio",
       "channel_title": "Amelie Lens",
+      "category_id": "10",
       "duration_seconds": 189,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "PlainSong01": {
+      "title": "Human (Official Music Video)",
+      "description": "Official music video",
+      "channel_title": "JohnSummitVEVO",
+      "category_id": "24",
+      "duration_seconds": 210,
+      "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+    },
+    "PlainSong02": {
+      "title": "Force",
+      "description": "Provided to YouTube by Label",
+      "channel_title": "Amelie Lens - Topic",
+      "category_id": "10",
+      "duration_seconds": 240,
       "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
     },
     "OtherVid001": {
       "title": "Random cooking vlog",
       "description": "Pasta night",
       "channel_title": "Kitchen Channel",
+      "category_id": "26",
       "duration_seconds": 720,
       "thumbnail_url": null
     }
