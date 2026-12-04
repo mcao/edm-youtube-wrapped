@@ -30,13 +30,65 @@ def test_extract_video_id_watch_and_short_urls():
         extract_video_id("https://www.youtube.com/watch?v=abcdefghijk")
         == "abcdefghijk"
     )
+    assert (
+        extract_video_id("https://www.youtube.com/watch?v=abcdefghijk&list=PL123&t=42s")
+        == "abcdefghijk"
+    )
     assert extract_video_id("https://youtu.be/abcdefghijk") == "abcdefghijk"
+    assert extract_video_id("https://youtu.be/abcdefghijk?si=token") == "abcdefghijk"
     assert (
         extract_video_id("https://music.youtube.com/watch?v=abcdefghijk")
         == "abcdefghijk"
     )
+    assert (
+        extract_video_id("https://m.youtube.com/watch?v=abcdefghijk")
+        == "abcdefghijk"
+    )
+    assert (
+        extract_video_id("https://www.youtube.com/shorts/abcdefghijk")
+        == "abcdefghijk"
+    )
+    assert (
+        extract_video_id("https://www.youtube.com/live/abcdefghijk?feature=share")
+        == "abcdefghijk"
+    )
+    # Non-YouTube, spoofed hosts, and malformed IDs rejected
     assert extract_video_id("https://example.com/watch?v=abcdefghijk") is None
+    assert extract_video_id("https://notyoutube.com/watch?v=abcdefghijk") is None
+    assert extract_video_id("https://youtube.com.evil.com/watch?v=abcdefghijk") is None
     assert extract_video_id("https://www.youtube.com/watch?v=short") is None
+    assert extract_video_id("") is None
+
+
+def test_min_listen_seconds_exact_boundary(tmp_path: Path):
+    path = _write_history(
+        tmp_path,
+        [
+            {
+                "header": "YouTube",
+                "title": "Watched 44s Dropped",
+                "titleUrl": "https://www.youtube.com/watch?v=drop44sec01",
+                "time": "2026-02-01T10:00:00.000Z",
+            },
+            {
+                "header": "YouTube",
+                "title": "Watched 45s Kept",
+                "titleUrl": "https://www.youtube.com/watch?v=keep45sec02",
+                "time": "2026-02-01T10:00:44.000Z",  # +44s < 45 -> first dropped
+            },
+            {
+                "header": "YouTube",
+                "title": "Watched Anchor",
+                "titleUrl": "https://www.youtube.com/watch?v=anchor00003",
+                "time": "2026-02-01T10:01:29.000Z",  # +45s == MIN_LISTEN_SECONDS -> second kept
+            },
+        ],
+    )
+
+    entries = load_watch_history(path, year=2026)
+    assert [e.video_id for e in entries] == ["keep45sec02", "anchor00003"]
+    assert entries[0].estimated_seconds == 45
+    assert entries[1].estimated_seconds == DEFAULT_SESSION_END_SECONDS
 
 
 def test_duration_delta_is_seconds_until_next_watch(tmp_path: Path):
