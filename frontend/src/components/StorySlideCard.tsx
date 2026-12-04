@@ -74,9 +74,22 @@ export function StorySlideCard({
           )}
 
           {slide.lines && slide.lines.length > 0 && (
-            <ul className="mt-5 space-y-2">
+            <ul
+              className={
+                slide.kind === 'recap' && slide.lines.length > 3
+                  ? 'mt-4 space-y-1.5'
+                  : 'mt-5 space-y-2'
+              }
+            >
               {slide.lines.map((line, i) => (
-                <li key={`${line}-${i}`} className="text-sm text-fog sm:text-base">
+                <li
+                  key={`${line}-${i}`}
+                  className={
+                    slide.kind === 'recap' && slide.lines && slide.lines.length > 3
+                      ? 'truncate text-xs text-fog sm:text-sm'
+                      : 'text-sm text-fog sm:text-base'
+                  }
+                >
                   {line}
                 </li>
               ))}
@@ -86,13 +99,21 @@ export function StorySlideCard({
           {slide.stats && (
             <dl
               className={`mt-8 grid gap-4 ${
-                slide.stats.length > 3 ? 'grid-cols-2' : 'grid-cols-1'
+                slide.stats.length > 3 || (slide.kind === 'rhythm' && slide.stats.length > 1)
+                  ? 'grid-cols-2'
+                  : 'grid-cols-1'
               }`}
             >
               {slide.stats.map((stat) => (
                 <div key={stat.label} className="border-l border-white/12 pl-3">
                   <dt className="text-xs uppercase tracking-[0.16em] text-fog">{stat.label}</dt>
-                  <dd className="mt-1 font-display text-3xl font-bold text-paper">{stat.value}</dd>
+                  <dd
+                    className={`mt-1 font-display font-bold text-paper ${
+                      slide.kind === 'rhythm' ? 'text-2xl' : 'text-3xl'
+                    }`}
+                  >
+                    {stat.value}
+                  </dd>
                 </div>
               ))}
             </dl>

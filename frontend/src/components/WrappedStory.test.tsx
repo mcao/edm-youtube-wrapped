@@ -193,8 +193,112 @@ describe('WrappedStory', () => {
 
     expect(screen.queryByText('Top 5 sets')).not.toBeInTheDocument()
     expect(screen.queryByText('Top 5 performing DJs')).not.toBeInTheDocument()
+    expect(screen.queryByText('Top festivals & venues')).not.toBeInTheDocument()
     expect(screen.getByText('tracks streamed')).toBeInTheDocument()
     expect(screen.getByText('plays kept (≥45s)')).toBeInTheDocument()
     expect(screen.getByText('8.5')).toBeInTheDocument()
+  })
+
+  it('renders Top festivals & venues with set counts, durations, listens, and DJs in live_sets and combined modes', () => {
+    const data = makeEmptyWrapped({
+      top_festivals: [
+        {
+          name: 'Tomorrowland',
+          set_count: 3,
+          listen_count: 9,
+          total_seconds: 10800, // 3h
+          djs: ['Charlotte de Witte', 'Amelie Lens'],
+        },
+        {
+          name: 'Boiler Room',
+          set_count: 1,
+          listen_count: 1,
+          total_seconds: 2700, // 45m
+          djs: ['Fred again..'],
+        },
+      ],
+    })
+
+    const { rerender } = render(<WrappedStory data={data} mode="live_sets" />)
+
+    expect(screen.getByText('Top festivals & venues')).toBeInTheDocument()
+    expect(screen.getByText('Tomorrowland')).toBeInTheDocument()
+    expect(screen.getByText('3 sets')).toBeInTheDocument()
+    expect(screen.getByText('9 listens')).toBeInTheDocument()
+    expect(screen.getByText('3h')).toBeInTheDocument()
+    expect(screen.getByText('Charlotte de Witte')).toBeInTheDocument()
+    expect(screen.getByText('Amelie Lens')).toBeInTheDocument()
+
+    expect(screen.getByText('Boiler Room')).toBeInTheDocument()
+    expect(screen.getByText('1 set')).toBeInTheDocument()
+    expect(screen.getByText('1 listen')).toBeInTheDocument()
+    expect(screen.getByText('45m')).toBeInTheDocument()
+    expect(screen.getByText('Fred again..')).toBeInTheDocument()
+
+    // Also shown in combined mode
+    rerender(<WrappedStory data={data} mode="combined" />)
+    expect(screen.getByText('Top festivals & venues')).toBeInTheDocument()
+    expect(screen.getByText('Tomorrowland')).toBeInTheDocument()
+
+    // Hidden in spotify mode even if top_festivals is present
+    rerender(<WrappedStory data={data} mode="spotify" />)
+    expect(screen.queryByText('Top festivals & venues')).not.toBeInTheDocument()
+    expect(screen.queryByText('Tomorrowland')).not.toBeInTheDocument()
+  })
+
+  it('renders concise empty state when top_festivals is explicitly empty in live_sets mode', () => {
+    render(<WrappedStory data={makeEmptyWrapped({ top_festivals: [] })} mode="live_sets" />)
+
+    expect(screen.getByText('Top festivals & venues')).toBeInTheDocument()
+    expect(
+      screen.getByText('No festivals or venues detected from your live sets yet.'),
+    ).toBeInTheDocument()
+  })
+
+  it('renders Monthly listening rhythm timeline across live_sets, combined, and spotify modes', () => {
+    const data = makeEmptyWrapped({
+      summary: {
+        mode: 'spotify',
+        year: 2025,
+        total_hours: 32.4,
+        total_listens: 180,
+        sets_played: 0,
+        tracks_played: 180,
+        unique_artists: 42,
+        unique_songs: 98,
+      },
+      monthly_listening: [
+        { month: '2025-01', label: 'Jan', hours: 4.5, listen_count: 25 },
+        { month: '2025-07', label: 'Jul', hours: 18.2, listen_count: 95 },
+      ],
+      listening_rhythm: {
+        peak_month: 'July',
+        peak_month_hours: 18.2,
+        peak_hour: 22,
+        peak_period: 'Night Owl',
+        peak_weekday: 'Friday',
+        active_days: 88,
+      },
+    })
+
+    const { rerender } = render(<WrappedStory data={data} mode="live_sets" />)
+    expect(screen.getByText('Monthly listening rhythm')).toBeInTheDocument()
+    expect(screen.getByText('July · 18.2h')).toBeInTheDocument()
+    expect(screen.getByText('88 days')).toBeInTheDocument()
+    expect(screen.getByText('Night Owl')).toBeInTheDocument()
+    expect(screen.getByText('10 PM UTC')).toBeInTheDocument()
+
+    rerender(<WrappedStory data={data} mode="combined" />)
+    expect(screen.getByText('Monthly listening rhythm')).toBeInTheDocument()
+    expect(
+      screen.getByText('How your 2025 live sets and tracks unfolded month by month.'),
+    ).toBeInTheDocument()
+
+    rerender(<WrappedStory data={data} mode="spotify" />)
+    expect(screen.getByText('Monthly listening rhythm')).toBeInTheDocument()
+    expect(
+      screen.getByText('How your 2025 Spotify streams rose and peaked month by month.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('July · 18.2h')).toBeInTheDocument()
   })
 })

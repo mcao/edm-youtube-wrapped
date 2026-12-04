@@ -52,6 +52,30 @@ export interface GenreSlice {
   share: number
 }
 
+export interface TopFestival {
+  name: string
+  set_count: number
+  listen_count: number
+  total_seconds: number
+  djs: string[]
+}
+
+export interface MonthlyListening {
+  month: string // "YYYY-01" .. "YYYY-12"
+  label: string // "Jan" .. "Dec"
+  hours: number // rounded to 1 decimal
+  listen_count: number
+}
+
+export interface ListeningRhythm {
+  peak_month: string | null
+  peak_month_hours: number
+  peak_hour: number | null // 0..23
+  peak_period: string | null // "Late Night" | "Morning" | "Afternoon" | "Evening" | "Night Owl"
+  peak_weekday: string | null // "Monday" .. "Sunday"
+  active_days: number
+}
+
 export interface WrappedResponse {
   summary: SummaryStats
   top_sets: TopSet[]
@@ -59,6 +83,9 @@ export interface WrappedResponse {
   top_artists: TopArtist[]
   top_songs: TopSong[]
   top_genres: GenreSlice[]
+  top_festivals?: TopFestival[]
+  monthly_listening?: MonthlyListening[]
+  listening_rhythm?: ListeningRhythm | null
 }
 
 export interface HealthResponse {

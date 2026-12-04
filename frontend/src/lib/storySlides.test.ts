@@ -359,4 +359,125 @@ describe('buildStorySlides', () => {
       lines: ['1 set', '1 play'],
     })
   })
+
+  it('adds rhythm and top-festival slides plus recap highlights when top_festivals and listening_rhythm are populated', () => {
+    const data = makeWrappedData({
+      top_festivals: [
+        {
+          name: 'Tomorrowland',
+          set_count: 3,
+          listen_count: 7,
+          total_seconds: 10800,
+          djs: ['Charlotte de Witte', 'Amelie Lens'],
+        },
+      ],
+      listening_rhythm: {
+        peak_month: '2025-07',
+        peak_month_hours: 48.2,
+        peak_hour: 21,
+        peak_period: 'Night Owl',
+        peak_weekday: 'Saturday',
+        active_days: 142,
+      },
+    })
+
+    const slides = buildStorySlides(data, 'live_sets')
+
+    expect(slides.map((s) => s.id)).toEqual([
+      'cover',
+      'hours',
+      'rhythm',
+      'top-set',
+      'top-dj',
+      'top-festival',
+      'top-artist',
+      'top-song',
+      'genres',
+      'recap',
+    ])
+
+    const rhythmSlide = slides.find((s) => s.id === 'rhythm')
+    const festivalSlide = slides.find((s) => s.id === 'top-festival')
+    const recapSlide = slides.find((s) => s.id === 'recap')
+
+    expect(rhythmSlide).toMatchObject({
+      kind: 'rhythm',
+      eyebrow: 'Cadence',
+      title: 'Listening rhythm',
+      accent: 'July',
+      lines: ['Peak month · 48.2h', 'Night Owl · 9 PM UTC'],
+      stats: [
+        { label: 'active days', value: '142' },
+        { label: 'peak day', value: 'Saturday' },
+      ],
+    })
+
+    expect(festivalSlide).toMatchObject({
+      kind: 'top_festival',
+      eyebrow: 'Circuit',
+      title: 'Top festival',
+      accent: 'Tomorrowland',
+      lines: ['3 sets', '7 listens · 3h', 'Charlotte de Witte · Amelie Lens'],
+    })
+
+    expect(recapSlide?.lines).toEqual([
+      '#1 DJ · Charlotte de Witte',
+      '#1 festival · Tomorrowland',
+      '#1 artist · Fred again..',
+      '#1 song · Rhyme Dust',
+      'Peak month · July (48.2h)',
+    ])
+  })
+
+  it('includes rhythm slide and peak-month recap in spotify mode while omitting top-festival', () => {
+    const data = makeWrappedData({
+      summary: {
+        mode: 'spotify',
+        year: 2025,
+        total_hours: 42.2,
+        total_listens: 310,
+        sets_played: 0,
+        tracks_played: 310,
+        unique_artists: 48,
+        unique_songs: 112,
+      },
+      top_sets: [],
+      top_djs: [],
+      top_festivals: [
+        {
+          name: 'Should Not Appear',
+          set_count: 1,
+          listen_count: 2,
+          total_seconds: 3600,
+          djs: ['Anyma'],
+        },
+      ],
+      listening_rhythm: {
+        peak_month: 'October',
+        peak_month_hours: 19.5,
+        peak_hour: 18,
+        peak_period: 'Evening',
+        peak_weekday: 'Friday',
+        active_days: 95,
+      },
+    })
+
+    const slides = buildStorySlides(data, 'spotify')
+
+    expect(slides.map((s) => s.id)).toEqual([
+      'cover',
+      'hours',
+      'rhythm',
+      'top-artist',
+      'top-song',
+      'genres',
+      'recap',
+    ])
+    expect(slides.find((s) => s.id === 'top-festival')).toBeUndefined()
+    expect(slides.find((s) => s.id === 'recap')?.lines).toEqual([
+      '#1 artist · Fred again..',
+      '#1 song · Rhyme Dust',
+      'Peak month · October (19.5h)',
+    ])
+  })
 })
