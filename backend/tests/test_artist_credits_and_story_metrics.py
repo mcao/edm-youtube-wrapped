@@ -1,0 +1,762 @@
+"""Unit and API tests for collab artist splitting, umbrella genre down-weighting,
+top festivals normalization, and monthly listening rhythm metrics."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.artist_credits import split_artist_credits
+from app.db import connect, init_db
+from app.main import app
+from app.stats import UMBRELLA_GENRE_FACTOR, UMBRELLA_GENRES, build_wrapped
+from app.story_metrics import build_listening_timeline, normalize_festival_name
+from ingest import pipeline as pipeline_mod
+from ingest.spotify_pipeline import run_spotify_ingest
+
+
+def _seed_video(
+    conn: sqlite3.Connection,
+    *,
+    video_id: str,
+    title: str,
+    classification: str,
+    event_name: str | None = None,
+    duration_seconds: int = 3600,
+    channel_title: str = "Channel",
+    performing_djs: list[str] | None = None,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO videos (
+            video_id, title, description, channel_title, duration_seconds,
+            classification, event_name, performing_djs_json
+        ) VALUES (?, ?, '', ?, ?, ?, ?, ?)
+        """,
+        (
+            video_id,
+            title,
+            channel_title,
+            duration_seconds,
+            classification,
+            event_name,
+            json.dumps(performing_djs or []),
+        ),
+    )
+
+
+def _seed_listen(
+    conn: sqlite3.Connection,
+    *,
+    video_id: str,
+    listened_at: str,
+    estimated_seconds: int,
+    source_header: str = "YouTube",
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO listens (video_id, listened_at, estimated_seconds, source_header)
+        VALUES (?, ?, ?, ?)
+        """,
+        (video_id, listened_at, estimated_seconds, source_header),
+    )
+
+
+def _seed_track(
+    conn: sqlite3.Connection,
+    *,
+    video_id: str,
+    start_seconds: int,
+    artist: str,
+    title: str,
+    remix_artist: str | None = None,
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (video_id, start_seconds, artist, title, remix_artist),
+    )
+
+
+def _seed_genre(
+    conn: sqlite3.Connection,
+    *,
+    artist: str,
+    tag: str,
+    weight: float,
+    track_title: str = "",
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO genres (artist, track_title, tag, weight)
+        VALUES (?, ?, ?, ?)
+        """,
+        (artist, track_title, tag, weight),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. Smart Collab Artist Splitting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        # Featured markers (bare and parenthesized/bracketed)
+        ("Kygo (feat. Conrad Sewell)", ["Kygo", "Conrad Sewell"]),
+        ("Martin Garrix [ft. Oaks]", ["Martin Garrix", "Oaks"]),
+        ("John Summit ft. HAYLA", ["John Summit", "HAYLA"]),
+        ("John Summit ft HAYLA", ["John Summit", "HAYLA"]),
+        ("Swedish House Mafia featuring John Martin", ["Swedish House Mafia", "John Martin"]),
+        ("Skrillex with Nai Barghouti", ["Skrillex", "Nai Barghouti"]),
+        ("Calvin Harris (with Dua Lipa & Young Thug)", ["Calvin Harris", "Dua Lipa", "Young Thug"]),
+        # Collab delimiters (&, x, ×, vs., vs, ,, +, and)
+        ("Martin Garrix & Lauv", ["Martin Garrix", "Lauv"]),
+        ("John Summit x Sub Focus", ["John Summit", "Sub Focus"]),
+        ("Fred again.. × Skrillex × Four Tet", ["Fred again..", "Skrillex", "Four Tet"]),
+        ("Alesso vs. OneRepublic", ["Alesso", "OneRepublic"]),
+        ("Martin Garrix vs NOME", ["Martin Garrix", "NOME"]),
+        ("GRYFFIN, ILLENIUM, DAYA", ["GRYFFIN", "ILLENIUM", "DAYA"]),
+        ("Zedd + Alessia Cara", ["Zedd", "Alessia Cara"]),
+        ("Skrillex and Diplo", ["Skrillex", "Diplo"]),
+        # Protected duos and stylized artist names (must NOT be split)
+        ("Chase & Status", ["Chase & Status"]),
+        ("Above & Beyond", ["Above & Beyond"]),
+        ("Matisse & Sadko", ["Matisse & Sadko"]),
+        ("Axwell Λ Ingrosso", ["Axwell Λ Ingrosso"]),
+        ("Third ≡ Party", ["Third ≡ Party"]),
+        ("Third ☰ Party", ["Third ☰ Party"]),
+        ("Sultan + Shepard", ["Sultan + Shepard"]),
+        ("Eli & Fur", ["Eli & Fur"]),
+        ("W&W", ["W&W"]),
+        ("Dimitri Vegas & Like Mike", ["Dimitri Vegas & Like Mike"]),
+        ("Florence + The Machine", ["Florence + The Machine"]),
+        ("Earth, Wind & Fire", ["Earth, Wind & Fire"]),
+        ("Of Monsters and Men", ["Of Monsters and Men"]),
+        ("Fred again..", ["Fred again.."]),
+        ("BUNT.", ["BUNT."]),
+        ("RÜFÜS DU SOL", ["RÜFÜS DU SOL"]),
+        # Compound credits containing protected duos + other artists
+        (
+            "Martin Garrix & Matisse & Sadko ft. John Martin",
+            ["Martin Garrix", "Matisse & Sadko", "John Martin"],
+        ),
+        (
+            "Martin Garrix & Third ≡ Party ft. Oaks & Declan J Donovan",
+            ["Martin Garrix", "Third ≡ Party", "Oaks", "Declan J Donovan"],
+        ),
+        (
+            "| Sentinel & Alesso vs Martin Garrix & Jay Hardway vs Third ☰ Party & Max Elligot",
+            ["Sentinel", "Alesso", "Martin Garrix", "Jay Hardway", "Third ☰ Party", "Max Elligot"],
+        ),
+        (
+            "| Dimitri Vegas & Like Mike & Martin Garrix vs Afrojack & R3HAB",
+            ["Dimitri Vegas & Like Mike", "Martin Garrix", "Afrojack", "R3HAB"],
+        ),
+        (
+            "| Tiësto x Lucas & Steve",
+            ["Tiësto", "Lucas & Steve"],
+        ),
+        (
+            "| Faithless vs. Florence + The Machine vs. Matisse & Sadko",
+            ["Faithless", "Florence + The Machine", "Matisse & Sadko"],
+        ),
+        # Names containing x / vs / and internally must NEVER be split
+        ("ISOxo", ["ISOxo"]),
+        ("Kx5", ["Kx5"]),
+        ("Alesso", ["Alesso"]),
+        ("Skrillex", ["Skrillex"]),
+        ("Slander", ["Slander"]),
+        ("Maddix", ["Maddix"]),
+        ("OLLY ALEXANDER x ISOXO", ["OLLY ALEXANDER", "ISOXO"]),
+        # Noise stripping & case-insensitive deduplication
+        ("Martin Garrix - Topic", ["Martin Garrix"]),
+        ("| Martin Garrix & martin garrix ft. Lauv", ["Martin Garrix", "Lauv"]),
+        ("- Martin Garrix & Matisse & Sadko", ["Martin Garrix", "Matisse & Sadko"]),
+        ("", []),
+        (None, []),
+    ],
+)
+def test_split_artist_credits(raw: str | None, expected: list[str]) -> None:
+    assert split_artist_credits(raw) == expected
+
+
+def test_stats_collab_splitting_preserves_song_display_and_genre_fallback(
+    tmp_path: Path,
+) -> None:
+    db = init_db(tmp_path / "collab_stats.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="SetCollab01",
+            title="Martin Garrix @ Ultra Miami 2026",
+            classification="live_set",
+            event_name="ULTRA MIAMI 2026",
+            duration_seconds=1200,
+            performing_djs=["Martin Garrix"],
+        )
+        # Track 1: compound collab with protected duo
+        _seed_track(
+            conn,
+            video_id="SetCollab01",
+            start_seconds=0,
+            artist="Martin Garrix & Matisse & Sadko ft. John Martin",
+            title="Won't Let You Go",
+        )
+        # Track 2: collab whose genres are ONLY stored under the unsplit collab string
+        _seed_track(
+            conn,
+            video_id="SetCollab01",
+            start_seconds=600,
+            artist="Zedd & Knock2",
+            title="No Regrets",
+        )
+        _seed_listen(
+            conn,
+            video_id="SetCollab01",
+            listened_at="2026-07-10T22:00:00+00:00",
+            estimated_seconds=1200,
+        )
+
+        # Genres for Track 1 stored on split artists
+        _seed_genre(conn, artist="Martin Garrix", tag="Progressive House", weight=1.0)
+        _seed_genre(conn, artist="Matisse & Sadko", tag="Progressive House", weight=1.0)
+        # Genres for Track 2 stored ONLY on full unsplit string (fallback coverage!)
+        _seed_genre(conn, artist="Zedd & Knock2", tag="Bass House", weight=1.0)
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+
+        # Top artists credits each individual split artist (and protects Matisse & Sadko)
+        artist_map = {a.name: a for a in wrapped.top_artists}
+        assert set(artist_map.keys()) == {
+            "Martin Garrix",
+            "Matisse & Sadko",
+            "John Martin",
+            "Zedd",
+            "Knock2",
+        }
+        assert artist_map["Martin Garrix"].play_count == 1
+        assert artist_map["Matisse & Sadko"].play_count == 1
+
+        # TopSong keeps original clean collab display string!
+        song_map = {s.title: s for s in wrapped.top_songs}
+        assert song_map["Won't Let You Go"].artist == "Martin Garrix & Matisse & Sadko ft. John Martin"
+        assert song_map["No Regrets"].artist == "Zedd & Knock2"
+
+        # Genres credit BOTH split artists (Progressive House: 1+1=2.0) AND fallback (Bass House: 1.0)
+        genre_map = {g.genre: g for g in wrapped.top_genres}
+        assert genre_map["Progressive House"].weight == pytest.approx(2.0)
+        assert genre_map["Bass House"].weight == pytest.approx(1.0)
+    finally:
+        conn.close()
+
+
+def test_spotify_mode_splits_collab_artists_and_preserves_song_artist(
+    tmp_path: Path,
+) -> None:
+    db = init_db(tmp_path / "spotify_collab.db")
+    conn = connect(db)
+    try:
+        conn.execute(
+            """
+            INSERT INTO spotify_tracks (spotify_track_id, track_name, artist_name)
+            VALUES ('sp1', 'In The Name Of Love', 'Martin Garrix & Bebe Rexha'),
+                   ('sp2', 'Backbone', 'Chase & Status & Stormzy')
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO spotify_listens (spotify_track_id, listened_at, duration_seconds, ms_played)
+            VALUES ('sp1', '2026-06-05T19:00:00Z', 195, 195000),
+                   ('sp2', '2026-06-06T20:00:00Z', 180, 180000)
+            """
+        )
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "spotify")
+        artist_names = {a.name for a in wrapped.top_artists}
+        assert artist_names == {"Martin Garrix", "Bebe Rexha", "Chase & Status", "Stormzy"}
+        song_artists = {s.title: s.artist for s in wrapped.top_songs}
+        assert song_artists["In The Name Of Love"] == "Martin Garrix & Bebe Rexha"
+        assert song_artists["Backbone"] == "Chase & Status & Stormzy"
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 2. Umbrella Genre Down-Weighting
+# ---------------------------------------------------------------------------
+
+
+def test_umbrella_genre_downweighting_preserves_h2_normalization(tmp_path: Path) -> None:
+    assert UMBRELLA_GENRES == frozenset({"Electronic", "Dance", "EDM", "Club"})
+    assert UMBRELLA_GENRE_FACTOR == pytest.approx(0.25)
+
+    db = init_db(tmp_path / "umbrella.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="SetUmb00001",
+            title="Umbrella Balance Set",
+            classification="live_set",
+            event_name="Red Rocks 2026",
+            duration_seconds=1200,
+            performing_djs=["DJ Umbrella"],
+        )
+        # Artist 1: specific + umbrella tags (10 plays)
+        _seed_track(conn, video_id="SetUmb00001", start_seconds=0, artist="SpecificArtist", title="Song A")
+        # Artist 2: umbrella-only tags (10 plays)
+        _seed_track(conn, video_id="SetUmb00001", start_seconds=600, artist="UmbrellaOnlyArtist", title="Song B")
+
+        for day in range(1, 11):
+            _seed_listen(
+                conn,
+                video_id="SetUmb00001",
+                listened_at=f"2026-07-{day:02d}T21:00:00+00:00",
+                estimated_seconds=1200,
+            )
+
+        # SpecificArtist: Electronic (1.0 -> 0.25), EDM (1.0 -> 0.25), Progressive House (1.0), Electro House (1.0)
+        # Adjusted sum = 2.5 => Electronic = 0.1 * 10 = 1.0, EDM = 1.0, Prog House = 4.0, Electro House = 4.0 (sum = 10.0!)
+        _seed_genre(conn, artist="SpecificArtist", tag="Electronic", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="EDM", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="Progressive House", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="Electro House", weight=1.0)
+
+        # UmbrellaOnlyArtist: Dance (1.0), Club (1.0) -> NO specific tags, so weights stay at 1.0x!
+        # Normalized: Dance = 0.5 * 10 = 5.0, Club = 0.5 * 10 = 5.0 (sum = 10.0!)
+        _seed_genre(conn, artist="UmbrellaOnlyArtist", tag="Dance", weight=1.0)
+        _seed_genre(conn, artist="UmbrellaOnlyArtist", tag="Club", weight=1.0)
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+        by_genre = {g.genre: g for g in wrapped.top_genres}
+
+        # Total mass across both artists = 10.0 + 10.0 = 20.0 (H2 invariant preserved!)
+        assert sum(g.weight for g in wrapped.top_genres) == pytest.approx(20.0, abs=0.02)
+        assert sum(g.share for g in wrapped.top_genres) == pytest.approx(1.0, abs=0.002)
+
+        # SpecificArtist's subgenres beat its down-weighted umbrella tags 4:1
+        assert by_genre["Progressive House"].weight == pytest.approx(4.0)
+        assert by_genre["Electro House"].weight == pytest.approx(4.0)
+        assert by_genre["Electronic"].weight == pytest.approx(1.0)
+        assert by_genre["EDM"].weight == pytest.approx(1.0)
+
+        # UmbrellaOnlyArtist's tags remain full strength (5.0 each, summing to 10.0)
+        assert by_genre["Dance"].weight == pytest.approx(5.0)
+        assert by_genre["Club"].weight == pytest.approx(5.0)
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 3. Top Festivals & Venues Normalization + Aggregation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw_event", "video_title", "expected"),
+    [
+        ("ULTRA MUSIC FESTIVAL MIAMI 2026", None, "Ultra Miami"),
+        ("ULTRA MIAMI MAIN STAGE 2026", None, "Ultra Miami"),
+        ("Ultra Music Festival (Miami 2026)", None, "Ultra Miami"),
+        ("SWEDISH HOUSE MAFIA LIVE (", "UMF 2018 - SWEDISH HOUSE MAFIA LIVE (FULL SET)", "Ultra Miami"),
+        ("ULTRA MUSIC FESTIVAL JAPAN 2025", None, "Ultra Japan"),
+        ("ULTRA JAPAN 2026 [Livestream]", None, "Ultra Japan"),
+        ("ULTRA EUROPE 2025 (FULL DJ SET)", None, "Ultra Europe"),
+        ("TOMORROWLAND 2025 (W2)", None, "Tomorrowland"),
+        ("Tomorrowland Belgium 2017 | Axwell Λ Ingrosso W2", None, "Tomorrowland"),
+        ("Swedish House Mafia WE2 | Tomorrowland 2024", None, "Tomorrowland"),
+        ("EDC LAS VEGAS 2025 (", "ILLENIUM B2B SLANDER - EDC LAS VEGAS 2025 (Full Set)", "EDC Las Vegas"),
+        ("EDC Vegas 2024 (circuitGROUNDS) | Full Set", None, "EDC Las Vegas"),
+        ("EDC Orlando 2026 - 4K@60fps", None, "EDC Orlando"),
+        ("Zedd Live at EDC México 2026 (Full set 4k)", None, "EDC Mexico"),
+        ("RED ROCKS 2025", None, "Red Rocks"),
+        ("Red Rocks Amphitheatre | Full DJ Set", None, "Red Rocks"),
+        ("Lost Lands 2025 - Full Set", None, "Lost Lands"),
+        ("LOST LANDS MUSIC FESTIVAL 2026", None, "Lost Lands"),
+        ("LOLLAPALOOZA CHICAGO 2026", None, "Lollapalooza Chicago"),
+        ("COACHELLA 2026 Weekend 2", None, "Coachella"),
+        ("Armin van Buuren live at A State of Trance 2025 (Friday | Area 1)", None, "A State of Trance"),
+        ("Chase & Status | Boiler Room: London", None, "Boiler Room"),
+        ("AMF 2024", None, "AMF"),
+        ("The Gorge 2026 [4K]", None, "The Gorge"),
+        ("COW PALACE", None, "Cow Palace"),
+        ("Storm Electronic Music Festival Guangzhou, China 2025-01-01 Full-set", None, "Storm Festival"),
+        ("Storm Festival 2025 Nanjing Full Set", None, "Storm Festival"),
+        ("Siam Songkran Music Festival, Bangkok, Thailand 2026", None, "Siam Songkran"),
+        # Clean generic non-aliased venues
+        ("SUPERSONIC BALLROOM [", "ALLEYCVT - SUPERSONIC BALLROOM [FULL SET]", "Supersonic Ballroom"),
+        ("Live from Atomium Brussels", "Tiësto - Live from Atomium Brussels", "Atomium Brussels"),
+        ("LIVE AT ACADEMY LA (2026)", "TELYKAST - LIVE AT ACADEMY LA (2026)", "Academy LA"),
+        # Empty / junk / vlog titles must return None
+        (None, None, None),
+        ("", "", None),
+        (
+            "Sharp Focus for ADHD Brains | Organic House | ADHD High Focus Support",
+            "Sharp Focus for ADHD Brains | Organic House | ADHD High Focus Support",
+            None,
+        ),
+        (
+            "I Flew 15,000km To Find Out If Tomorrowland 2026 Is Worth The Hype",
+            "I Flew 15,000km To Find Out If Tomorrowland 2026 Is Worth The Hype",
+            None,
+        ),
+        (
+            "End of the Year",
+            "Proximity - End of the Year Mix (Best Songs of 2025)",
+            None,
+        ),
+        (
+            "Random Unparsed Video Title Without Any Venue",
+            "Random Unparsed Video Title Without Any Venue",
+            None,
+        ),
+    ],
+)
+def test_normalize_festival_name(
+    raw_event: str | None, video_title: str | None, expected: str | None
+) -> None:
+    assert normalize_festival_name(raw_event, video_title) == expected
+
+
+def test_top_festivals_aggregation_live_combined_and_spotify(tmp_path: Path) -> None:
+    db = init_db(tmp_path / "festivals.db")
+    conn = connect(db)
+    try:
+        # 2 Ultra Miami sets (different raw spellings) -> should collapse into 1 "Ultra Miami" entry
+        _seed_video(
+            conn,
+            video_id="UltraSet001",
+            title="MARTIN GARRIX LIVE @ ULTRA MUSIC FESTIVAL MIAMI 2026",
+            classification="live_set",
+            event_name="ULTRA MUSIC FESTIVAL MIAMI 2026",
+            performing_djs=["MARTIN GARRIX", "UMF 2026"],
+        )
+        _seed_video(
+            conn,
+            video_id="UltraSet002",
+            title="JOHN SUMMIT LIVE @ ULTRA MIAMI MAIN STAGE 2026",
+            classification="live_set",
+            event_name="ULTRA MIAMI MAIN STAGE 2026",
+            performing_djs=["John Summit", "Martin Garrix"],
+        )
+        # 1 Tomorrowland set
+        _seed_video(
+            conn,
+            video_id="TmlSet00001",
+            title="Swedish House Mafia WE2 | Tomorrowland 2025",
+            classification="live_set",
+            event_name="TOMORROWLAND 2025 (W2)",
+            performing_djs=["Swedish House Mafia", "Tomorrowland Belgium 2025"],
+        )
+        # 1 junk non-festival video (must be ignored in top_festivals)
+        _seed_video(
+            conn,
+            video_id="JunkSet0001",
+            title="Sharp Focus for ADHD Brains | Organic House",
+            classification="live_set",
+            event_name="Sharp Focus for ADHD Brains | Organic House",
+            performing_djs=[],
+        )
+
+        # UltraSet001: 3 listens (3000s), UltraSet002: 2 listens (2000s) -> Ultra Miami: 2 sets, 5 listens, 5000s
+        for idx in range(3):
+            _seed_listen(
+                conn,
+                video_id="UltraSet001",
+                listened_at=f"2026-04-0{idx + 1}T20:00:00Z",
+                estimated_seconds=1000,
+            )
+        for idx in range(2):
+            _seed_listen(
+                conn,
+                video_id="UltraSet002",
+                listened_at=f"2026-04-1{idx + 1}T20:00:00Z",
+                estimated_seconds=1000,
+            )
+        # Tomorrowland: 1 set, 2 listens, 4000s
+        for idx in range(2):
+            _seed_listen(
+                conn,
+                video_id="TmlSet00001",
+                listened_at=f"2026-07-0{idx + 1}T18:00:00Z",
+                estimated_seconds=2000,
+            )
+        # Junk: 5 listens (must NOT show up in top_festivals)
+        for idx in range(5):
+            _seed_listen(
+                conn,
+                video_id="JunkSet0001",
+                listened_at=f"2026-08-0{idx + 1}T12:00:00Z",
+                estimated_seconds=1800,
+            )
+
+        # Also seed a Spotify listen to test spotify mode returns top_festivals=[]
+        conn.execute(
+            "INSERT INTO spotify_tracks (spotify_track_id, track_name, artist_name) VALUES ('sp1', 'Shiver', 'John Summit')"
+        )
+        conn.execute(
+            "INSERT INTO spotify_listens (spotify_track_id, listened_at, duration_seconds, ms_played) VALUES ('sp1', '2026-05-01T15:00:00Z', 210, 210000)"
+        )
+        conn.commit()
+
+        for mode in ("live_sets", "combined"):
+            wrapped = build_wrapped(conn, mode)
+            assert [f.name for f in wrapped.top_festivals] == ["Ultra Miami", "Tomorrowland"]
+            ultra = wrapped.top_festivals[0]
+            assert ultra.set_count == 2
+            assert ultra.listen_count == 5
+            assert ultra.total_seconds == 5000
+            # Mixed-case DJ spelling chosen and festival-name DJ ("UMF 2026") excluded
+            assert ultra.djs == ["Martin Garrix", "John Summit"]
+
+            tml = wrapped.top_festivals[1]
+            assert tml.set_count == 1
+            assert tml.listen_count == 2
+            assert tml.total_seconds == 4000
+            assert tml.djs == ["Swedish House Mafia"]
+
+        sp = build_wrapped(conn, "spotify")
+        assert sp.top_festivals == []
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 4. Monthly Listening & Listening Rhythm
+# ---------------------------------------------------------------------------
+
+
+def test_build_listening_timeline_empty_returns_empty_and_none() -> None:
+    monthly, rhythm = build_listening_timeline([], 2026)
+    assert monthly == []
+    assert rhythm is None
+
+
+@pytest.mark.parametrize(
+    ("hour", "expected_period"),
+    [
+        (0, "Late Night"),
+        (4, "Late Night"),
+        (5, "Morning"),
+        (11, "Morning"),
+        (12, "Afternoon"),
+        (16, "Afternoon"),
+        (17, "Evening"),
+        (20, "Evening"),
+        (21, "Night Owl"),
+        (23, "Night Owl"),
+    ],
+)
+def test_build_listening_timeline_period_boundaries(
+    hour: int, expected_period: str
+) -> None:
+    rows = [{"listened_at": f"2026-07-04T{hour:02d}:30:00Z", "estimated_seconds": 3600}]
+    monthly, rhythm = build_listening_timeline(rows, 2026)
+    assert len(monthly) == 12
+    assert rhythm is not None
+    assert rhythm.peak_hour == hour
+    assert rhythm.peak_period == expected_period
+    assert rhythm.peak_month == "July"
+    assert rhythm.peak_month_hours == 1.0
+    assert rhythm.peak_weekday == "Saturday"  # 2026-07-04 is Saturday
+    assert rhythm.active_days == 1
+
+
+def test_build_listening_timeline_zero_fills_12_months_and_handles_formats() -> None:
+    rows = [
+        # July: 2 listens on same day (2026-07-01, Wednesday), Z + offset, 5400s + 1800s = 2.0h
+        {"listened_at": "2026-07-01T22:00:00Z", "estimated_seconds": 5400},
+        {"listened_at": "2026-07-01T22:45:00+00:00", "estimated_seconds": 1800},
+        # March: naive timestamp, 1800s = 0.5h (2026-03-02, Monday)
+        {"listened_at": "2026-03-02T09:15:00", "duration_seconds": 1800},
+        # Invalid timestamp should be skipped gracefully
+        {"listened_at": "not-a-timestamp", "estimated_seconds": 9999},
+    ]
+    monthly, rhythm = build_listening_timeline(rows, 2026)
+
+    assert len(monthly) == 12
+    assert [m.month for m in monthly] == [f"2026-{i:02d}" for i in range(1, 13)]
+    assert [m.label for m in monthly] == [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    assert monthly[2].hours == 0.5
+    assert monthly[2].listen_count == 1
+    assert monthly[6].hours == 2.0
+    assert monthly[6].listen_count == 2
+    assert monthly[0].hours == 0.0
+    assert monthly[0].listen_count == 0
+
+    assert rhythm is not None
+    assert rhythm.peak_month == "July"
+    assert rhythm.peak_month_hours == 2.0
+    assert rhythm.peak_hour == 22
+    assert rhythm.peak_period == "Night Owl"
+    assert rhythm.peak_weekday == "Wednesday"
+    assert rhythm.active_days == 2
+
+
+def test_listening_timeline_across_all_modes_in_build_wrapped(tmp_path: Path) -> None:
+    db = init_db(tmp_path / "timeline_modes.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="LiveVid0001",
+            title="Set @ Red Rocks 2026",
+            classification="live_set",
+            event_name="Red Rocks 2026",
+            performing_djs=["Martin Garrix"],
+        )
+        _seed_video(
+            conn,
+            video_id="YtVid000001",
+            title="High On Life",
+            classification="yt_music",
+            channel_title="Martin Garrix",
+        )
+        # Live set in July at 23:00 (2h)
+        _seed_listen(
+            conn,
+            video_id="LiveVid0001",
+            listened_at="2026-07-05T23:00:00+00:00",
+            estimated_seconds=7200,
+        )
+        # YT Music in August at 08:00 (3h across 3 listens on 2 days) -> shifts peak in combined mode!
+        _seed_listen(
+            conn,
+            video_id="YtVid000001",
+            listened_at="2026-08-03T08:00:00+00:00",
+            estimated_seconds=5400,
+            source_header="YouTube Music",
+        )
+        _seed_listen(
+            conn,
+            video_id="YtVid000001",
+            listened_at="2026-08-10T08:30:00+00:00",
+            estimated_seconds=5400,
+            source_header="YouTube Music",
+        )
+        # Spotify in November at 14:00 (1h)
+        conn.execute(
+            "INSERT INTO spotify_tracks (spotify_track_id, track_name, artist_name) VALUES ('sp1', 'Shiver', 'John Summit')"
+        )
+        conn.execute(
+            "INSERT INTO spotify_listens (spotify_track_id, listened_at, duration_seconds, ms_played) VALUES ('sp1', '2026-11-12T14:00:00Z', 3600, 3600000)"
+        )
+        conn.commit()
+
+        live = build_wrapped(conn, "live_sets")
+        assert len(live.monthly_listening) == 12
+        assert live.listening_rhythm is not None
+        assert live.listening_rhythm.peak_month == "July"
+        assert live.listening_rhythm.peak_hour == 23
+        assert live.listening_rhythm.peak_period == "Night Owl"
+        assert live.listening_rhythm.active_days == 1
+
+        combined = build_wrapped(conn, "combined")
+        assert len(combined.monthly_listening) == 12
+        assert combined.listening_rhythm is not None
+        assert combined.listening_rhythm.peak_month == "August"
+        assert combined.listening_rhythm.peak_month_hours == 3.0
+        assert combined.listening_rhythm.peak_hour == 8
+        assert combined.listening_rhythm.peak_period == "Morning"
+        assert combined.listening_rhythm.peak_weekday == "Monday"
+        assert combined.listening_rhythm.active_days == 3
+
+        sp = build_wrapped(conn, "spotify")
+        assert len(sp.monthly_listening) == 12
+        assert sp.listening_rhythm is not None
+        assert sp.listening_rhythm.peak_month == "November"
+        assert sp.listening_rhythm.peak_month_hours == 1.0
+        assert sp.listening_rhythm.peak_hour == 14
+        assert sp.listening_rhythm.peak_period == "Afternoon"
+        assert sp.listening_rhythm.active_days == 1
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 5. FastAPI /api/wrapped Contract Verification
+# ---------------------------------------------------------------------------
+
+
+def test_api_wrapped_returns_festivals_monthly_and_rhythm_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "api_story_metrics.db"
+    pipeline_mod.run_ingest(db_path=db, year=2026, use_fixture=True)
+    run_spotify_ingest(use_fixture=True, db_path=db, year=2026, offline=True)
+    monkeypatch.setenv("WRAPPED_DB_PATH", str(db))
+
+    with TestClient(app) as client:
+        for mode in ("live_sets", "combined", "spotify"):
+            resp = client.get(f"/api/wrapped?mode={mode}")
+            assert resp.status_code == 200
+            body = resp.json()
+
+            assert "top_festivals" in body
+            assert "monthly_listening" in body
+            assert "listening_rhythm" in body
+
+            monthly = body["monthly_listening"]
+            assert len(monthly) == 12
+            assert monthly[0]["month"] == "2026-01"
+            assert monthly[0]["label"] == "Jan"
+            assert monthly[11]["month"] == "2026-12"
+            assert monthly[11]["label"] == "Dec"
+            assert all(
+                isinstance(m["hours"], (int, float)) and isinstance(m["listen_count"], int)
+                for m in monthly
+            )
+
+            rhythm = body["listening_rhythm"]
+            assert rhythm is not None
+            assert isinstance(rhythm["peak_month"], str)
+            assert isinstance(rhythm["peak_month_hours"], (int, float))
+            assert 0 <= rhythm["peak_hour"] <= 23
+            assert rhythm["peak_period"] in {
+                "Late Night",
+                "Morning",
+                "Afternoon",
+                "Evening",
+                "Night Owl",
+            }
+            assert rhythm["peak_weekday"] in {
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday",
+                "Saturday",
+                "Sunday",
+            }
+            assert rhythm["active_days"] >= 1
+
+            if mode == "spotify":
+                assert body["top_festivals"] == []
+            else:
+                assert len(body["top_festivals"]) >= 1
+                fest = body["top_festivals"][0]
+                assert set(fest.keys()) == {
+                    "name",
+                    "set_count",
+                    "listen_count",
+                    "total_seconds",
+                    "djs",
+                }
+                assert fest["set_count"] >= 1
+                assert fest["listen_count"] >= 1
+                assert isinstance(fest["djs"], list)

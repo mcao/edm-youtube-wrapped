@@ -9,18 +9,24 @@ from collections import defaultdict
 
 from ingest.gemini import clean_dj_name
 
+from .artist_credits import clean_artist_credit_display, split_artist_credits
 from .models import (
     GenreSlice,
     Mode,
     SummaryStats,
     TopArtist,
     TopDJ,
+    TopFestival,
     TopSet,
     TopSong,
     WrappedResponse,
 )
+from .story_metrics import build_listening_timeline, normalize_festival_name
 
 DEFAULT_WRAPPED_YEAR = 2026
+UMBRELLA_GENRES: frozenset[str] = frozenset({"Electronic", "Dance", "EDM", "Club"})
+UMBRELLA_GENRE_FACTOR = 0.25
+_UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_GENRES)
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
 _PLACEHOLDER_RE = re.compile(
     r"^(?:id(?:\s*[-–—/]\s*id)*|unknown(?:\s+artist)?|tbd|n/a|unreleased)$",
@@ -53,6 +59,7 @@ def _pick_best_display_name(display_counts: dict[str, int]) -> str:
         return (mixed_case, count, name)
 
     return max(display_counts.items(), key=_score)[0]
+
 
 _SUMMARY_LIVE_SQL = """
 SELECT
@@ -104,6 +111,7 @@ _LISTENS_LIVE_SQL = """
 SELECT
     l.video_id,
     l.estimated_seconds,
+    l.listened_at,
     v.classification
 FROM listens l
 JOIN videos v ON v.video_id = l.video_id
@@ -114,6 +122,7 @@ _LISTENS_COMBINED_SQL = """
 SELECT
     l.video_id,
     l.estimated_seconds,
+    l.listened_at,
     v.classification
 FROM listens l
 JOIN videos v ON v.video_id = l.video_id
@@ -169,14 +178,16 @@ def _parse_djs(raw: str | None) -> list[str]:
 
 
 def _genre_slices(
-    conn: sqlite3.Connection, artist_play_counts: dict[str, int]
+    conn: sqlite3.Connection,
+    artist_play_counts: dict[str, int],
+    genre_play_records: list[tuple[list[str], list[str], int]] | None = None,
 ) -> list[GenreSlice]:
     # Defensively deduplicate mixed-case artist/tag rows so older DBs without
     # COLLATE NOCASE constraints cannot double-count an artist's genre weight.
-    artist_tag_weights: dict[str, dict[str, tuple[str, float]]] = defaultdict(dict)
+    db_artist_tags: dict[str, dict[str, tuple[str, float]]] = defaultdict(dict)
     for g in conn.execute("SELECT artist, track_title, tag, weight FROM genres ORDER BY id"):
         artist_key = (g["artist"] or "").strip().lower()
-        if artist_key not in artist_play_counts:
+        if not artist_key:
             continue
         tag = (g["tag"] or "").strip()
         if not tag:
@@ -185,27 +196,64 @@ def _genre_slices(
         if raw_weight <= 0:
             continue
         tag_key = tag.lower()
-        existing = artist_tag_weights[artist_key].get(tag_key)
+        existing = db_artist_tags[artist_key].get(tag_key)
         if existing is None:
-            artist_tag_weights[artist_key][tag_key] = (tag, raw_weight)
+            db_artist_tags[artist_key][tag_key] = (tag, raw_weight)
         else:
-            artist_tag_weights[artist_key][tag_key] = (
+            db_artist_tags[artist_key][tag_key] = (
                 existing[0],
                 max(existing[1], raw_weight),
             )
 
+    effective_artist_plays: dict[str, int] = defaultdict(int)
+    if genre_play_records is not None:
+        for split_keys, fallback_keys, plays in genre_play_records:
+            if plays <= 0:
+                continue
+            matched_splits = [k for k in split_keys if k in db_artist_tags]
+            if matched_splits:
+                for k in matched_splits:
+                    effective_artist_plays[k] += plays
+            else:
+                for fk in fallback_keys:
+                    if fk in db_artist_tags:
+                        effective_artist_plays[fk] += plays
+                        break
+    else:
+        for artist_key, plays in artist_play_counts.items():
+            if plays > 0 and artist_key in db_artist_tags:
+                effective_artist_plays[artist_key] += plays
+
     genre_weights: dict[str, float] = defaultdict(float)
     genre_display: dict[str, str] = {}
-    for artist_key, tag_map in artist_tag_weights.items():
-        sum_weights = sum(weight for _, weight in tag_map.values())
-        if sum_weights <= 0:
-            continue
-        plays = artist_play_counts[artist_key]
+    for artist_key, plays in effective_artist_plays.items():
         if plays <= 0:
             continue
+        tag_map = db_artist_tags.get(artist_key)
+        if not tag_map:
+            continue
+
+        # Down-weight broad umbrella tags when the artist also has specific subgenres,
+        # while preserving full 1.0x weight for umbrella-only artists and keeping
+        # per-artist normalized genre mass equal to `plays`.
+        has_specific = any(
+            tag_key not in _UMBRELLA_GENRES_LOWER for tag_key in tag_map
+        )
+        adjusted: dict[str, tuple[str, float]] = {}
         for tag_key, (display_tag, raw_weight) in tag_map.items():
+            eff_weight = (
+                raw_weight * UMBRELLA_GENRE_FACTOR
+                if (has_specific and tag_key in _UMBRELLA_GENRES_LOWER)
+                else raw_weight
+            )
+            adjusted[tag_key] = (display_tag, eff_weight)
+
+        sum_weights = sum(weight for _, weight in adjusted.values())
+        if sum_weights <= 0:
+            continue
+        for tag_key, (display_tag, eff_weight) in adjusted.items():
             genre_display.setdefault(tag_key, display_tag)
-            normalized_weight = raw_weight / sum_weights
+            normalized_weight = eff_weight / sum_weights
             genre_weights[tag_key] += normalized_weight * plays
 
     total_w = sum(genre_weights.values()) or 1.0
@@ -276,6 +324,19 @@ def _estimate_listen_track_durations(
     return results
 
 
+def _genre_fallback_keys(
+    artist_display: str, artist_raw: str | None, split_keys: list[str]
+) -> list[str]:
+    """Ordered fallback artist keys when split credits have no rows in `genres`."""
+    split_set = set(split_keys)
+    fallbacks: list[str] = []
+    for candidate in (artist_display, (artist_raw or "").strip()):
+        key = candidate.strip().lower()
+        if key and key not in split_set and key not in fallbacks:
+            fallbacks.append(key)
+    return fallbacks
+
+
 def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
     summary_row = conn.execute(
         """
@@ -288,6 +349,13 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
 
     total_seconds = int(summary_row["total_seconds"] or 0)
     total_listens = int(summary_row["total_listens"] or 0)
+
+    spotify_listen_rows = conn.execute(
+        """
+        SELECT listened_at, duration_seconds
+        FROM spotify_listens
+        """
+    ).fetchall()
 
     song_rows = conn.execute(
         """
@@ -305,11 +373,16 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
 
     song_agg: dict[tuple[str, str, str | None], dict] = {}
     artist_agg: dict[str, dict] = {}
+    genre_play_records: list[tuple[list[str], list[str], int]] = []
 
     for row in song_rows:
-        artist = (row["artist"] or "Unknown").strip()
+        artist_raw = row["artist"]
+        artist = clean_artist_credit_display(artist_raw) or "Unknown"
         title = (row["title"] or "Unknown").strip()
         remix = row["remix_artist"]
+        plays = int(row["play_count"] or 0)
+        secs = int(row["total_seconds"] or 0)
+
         key = (artist.lower(), title.lower(), (remix or "").lower() or None)
         bucket = song_agg.setdefault(
             key,
@@ -321,21 +394,38 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
                 "total_seconds": 0,
             },
         )
-        bucket["play_count"] += int(row["play_count"] or 0)
-        bucket["total_seconds"] += int(row["total_seconds"] or 0)
+        bucket["play_count"] += plays
+        bucket["total_seconds"] += secs
 
-        ab = artist_agg.setdefault(
-            artist.lower(),
-            {"name": artist, "play_count": 0, "total_seconds": 0},
+        split_credits = [
+            credit
+            for credit in split_artist_credits(artist_raw)
+            if not _is_placeholder_name(credit)
+        ]
+        for credit in split_credits:
+            ab = artist_agg.setdefault(
+                credit.lower(),
+                {
+                    "display_counts": defaultdict(int),
+                    "play_count": 0,
+                    "total_seconds": 0,
+                },
+            )
+            ab["display_counts"][credit] += plays
+            ab["play_count"] += plays
+            ab["total_seconds"] += secs
+
+        split_keys = [credit.lower() for credit in split_credits]
+        genre_play_records.append(
+            (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
-        ab["play_count"] += int(row["play_count"] or 0)
-        ab["total_seconds"] += int(row["total_seconds"] or 0)
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    wrapped_year = _read_wrapped_year(conn, mode="spotify")
 
     summary = SummaryStats(
         mode="spotify",
-        year=_read_wrapped_year(conn, mode="spotify"),
+        year=wrapped_year,
         total_hours=round(total_seconds / 3600, 1),
         total_listens=total_listens,
         sets_played=0,
@@ -347,13 +437,12 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
     top_artists = sorted(
         [
             TopArtist(
-                name=data["name"],
+                name=_pick_best_display_name(data["display_counts"]),
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
                 sources=["spotify"],
             )
             for data in artist_agg.values()
-            if not _is_placeholder_name(data["name"])
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
@@ -382,8 +471,11 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
         reverse=True,
     )[:10]
 
-    artist_names = {a["name"].lower(): a["play_count"] for a in artist_agg.values()}
-    top_genres = _genre_slices(conn, artist_names)
+    artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
+    top_genres = _genre_slices(conn, artist_names, genre_play_records)
+    monthly_listening, listening_rhythm = build_listening_timeline(
+        spotify_listen_rows, wrapped_year
+    )
 
     return WrappedResponse(
         summary=summary,
@@ -392,6 +484,9 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
         top_artists=top_artists,
         top_songs=top_songs,
         top_genres=top_genres,
+        top_festivals=[],
+        monthly_listening=monthly_listening,
+        listening_rhythm=listening_rhythm,
     )
 
 
@@ -419,6 +514,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
 
     song_agg: dict[tuple[str, str, str | None], dict] = {}
     artist_agg: dict[str, dict] = {}
+    genre_play_records: list[tuple[list[str], list[str], int]] = []
 
     def _record_play(
         artist_raw: str | None,
@@ -428,9 +524,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         plays: int,
         seconds: int,
     ) -> None:
-        artist = (
-            _TOPIC_SUFFIX_RE.sub("", (artist_raw or "").strip()).strip() or "Unknown"
-        )
+        artist = clean_artist_credit_display(artist_raw) or "Unknown"
         title = (title_raw or "Unknown").strip()
         key = (artist.lower(), title.lower(), (remix or "").lower() or None)
         bucket = song_agg.setdefault(
@@ -448,13 +542,30 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         bucket["total_seconds"] += seconds
         bucket["sources"].add(classification)
 
-        ab = artist_agg.setdefault(
-            artist.lower(),
-            {"name": artist, "play_count": 0, "total_seconds": 0, "sources": set()},
+        split_credits = [
+            credit
+            for credit in split_artist_credits(artist_raw)
+            if not _is_placeholder_name(credit)
+        ]
+        for credit in split_credits:
+            ab = artist_agg.setdefault(
+                credit.lower(),
+                {
+                    "display_counts": defaultdict(int),
+                    "play_count": 0,
+                    "total_seconds": 0,
+                    "sources": set(),
+                },
+            )
+            ab["display_counts"][credit] += plays
+            ab["play_count"] += plays
+            ab["total_seconds"] += seconds
+            ab["sources"].add(classification)
+
+        split_keys = [credit.lower() for credit in split_credits]
+        genre_play_records.append(
+            (split_keys, _genre_fallback_keys(artist, artist_raw, split_keys), plays)
         )
-        ab["play_count"] += plays
-        ab["total_seconds"] += seconds
-        ab["sources"].add(classification)
 
     for listen in listen_rows:
         video_tracks = tracks_by_video.get(listen["video_id"])
@@ -506,10 +617,11 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             )
 
     tracks_played = sum(bucket["play_count"] for bucket in song_agg.values())
+    wrapped_year = _read_wrapped_year(conn, mode=mode)
 
     summary = SummaryStats(
         mode=mode,
-        year=_read_wrapped_year(conn, mode=mode),
+        year=wrapped_year,
         total_hours=round(total_seconds / 3600, 1),
         total_listens=total_listens,
         sets_played=sets_played,
@@ -549,10 +661,13 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
     ]
 
     dj_agg: dict[str, dict] = {}
+    festival_agg: dict[str, dict] = {}
     for r in conn.execute(
         """
         SELECT
             v.video_id,
+            v.title,
+            v.event_name,
             v.performing_djs_json,
             COUNT(l.id) AS listen_count,
             SUM(l.estimated_seconds) AS total_seconds
@@ -564,6 +679,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         """
     ):
         seen_in_set: set[str] = set()
+        set_djs: list[tuple[str, str]] = []
         listen_count = int(r["listen_count"])
         secs = int(r["total_seconds"] or 0)
         for raw_dj in _parse_djs(r["performing_djs_json"]):
@@ -574,6 +690,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             if dj_key in seen_in_set:
                 continue
             seen_in_set.add(dj_key)
+            set_djs.append((dj_key, dj))
             bucket = dj_agg.setdefault(
                 dj_key,
                 {
@@ -588,30 +705,81 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             bucket["listen_count"] += listen_count
             bucket["total_seconds"] += secs
 
+        fest_name = normalize_festival_name(r["event_name"], r["title"])
+        if fest_name:
+            fest_key = fest_name.lower()
+            fb = festival_agg.setdefault(
+                fest_key,
+                {
+                    "display_counts": defaultdict(int),
+                    "set_ids": set(),
+                    "listen_count": 0,
+                    "total_seconds": 0,
+                    "dj_display_counts": defaultdict(lambda: defaultdict(int)),
+                    "dj_listen_counts": defaultdict(int),
+                },
+            )
+            fb["display_counts"][fest_name] += listen_count
+            fb["set_ids"].add(r["video_id"])
+            fb["listen_count"] += listen_count
+            fb["total_seconds"] += secs
+            for dj_key, dj in set_djs:
+                if (normalize_festival_name(dj) or "").lower() == fest_key:
+                    continue
+                fb["dj_display_counts"][dj_key][dj] += listen_count
+                fb["dj_listen_counts"][dj_key] += listen_count
+
+    dj_best_name = {
+        dj_key: _pick_best_display_name(data["display_counts"])
+        for dj_key, data in dj_agg.items()
+    }
+
     top_djs = sorted(
         [
             TopDJ(
-                name=_pick_best_display_name(data["display_counts"]),
+                name=dj_best_name[dj_key],
                 set_count=len(data["set_ids"]),
                 listen_count=data["listen_count"],
                 total_seconds=data["total_seconds"],
             )
-            for data in dj_agg.values()
+            for dj_key, data in dj_agg.items()
         ],
         key=lambda d: (d.listen_count, d.total_seconds),
         reverse=True,
     )[:5]
 
+    top_festivals = sorted(
+        [
+            TopFestival(
+                name=_pick_best_display_name(data["display_counts"]),
+                set_count=len(data["set_ids"]),
+                listen_count=data["listen_count"],
+                total_seconds=data["total_seconds"],
+                djs=[
+                    dj_best_name.get(
+                        dj_key,
+                        _pick_best_display_name(data["dj_display_counts"][dj_key]),
+                    )
+                    for dj_key, _ in sorted(
+                        data["dj_listen_counts"].items(),
+                        key=lambda item: (-item[1], item[0]),
+                    )[:6]
+                ],
+            )
+            for data in festival_agg.values()
+        ],
+        key=lambda f: (-f.listen_count, -f.total_seconds, f.name.lower()),
+    )[:10]
+
     top_artists = sorted(
         [
             TopArtist(
-                name=data["name"],
+                name=_pick_best_display_name(data["display_counts"]),
                 play_count=data["play_count"],
                 total_seconds=data["total_seconds"],
                 sources=sorted(data["sources"]),
             )
             for data in artist_agg.values()
-            if not _is_placeholder_name(data["name"])
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
@@ -649,8 +817,11 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         reverse=True,
     )[:10]
 
-    artist_names = {a["name"].lower(): a["play_count"] for a in artist_agg.values()}
-    top_genres = _genre_slices(conn, artist_names)
+    artist_names = {k: data["play_count"] for k, data in artist_agg.items()}
+    top_genres = _genre_slices(conn, artist_names, genre_play_records)
+    monthly_listening, listening_rhythm = build_listening_timeline(
+        listen_rows, wrapped_year
+    )
 
     return WrappedResponse(
         summary=summary,
@@ -659,4 +830,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         top_artists=top_artists,
         top_songs=top_songs,
         top_genres=top_genres,
+        top_festivals=top_festivals,
+        monthly_listening=monthly_listening,
+        listening_rhythm=listening_rhythm,
     )
