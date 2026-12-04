@@ -1,4 +1,11 @@
-import { badgeLabel, formatHours, formatPlays, modeLabel } from './format'
+import {
+  badgeLabel,
+  formatHours,
+  formatPlays,
+  formatRemixLabel,
+  modeLabel,
+  resolveWrappedYear,
+} from './format'
 import type { Mode, WrappedResponse } from './types'
 
 export type StorySlideKind =
@@ -25,6 +32,7 @@ export interface StorySlide {
 
 export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[] {
   const { summary } = data
+  const year = resolveWrappedYear(summary.year)
   const isSpotify = mode === 'spotify'
   const slides: StorySlide[] = [
     {
@@ -33,7 +41,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       eyebrow: isSpotify
         ? 'Year in review · EDM · Spotify'
         : 'Year in review · EDM · YouTube',
-      title: '2026 Music Wrapped',
+      title: `${year} Music Wrapped`,
       accent: modeLabel(mode),
       footnote: 'Share your booth year',
     },
@@ -104,7 +112,8 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
 
   const topSong = data.top_songs[0]
   if (topSong) {
-    const remix = topSong.remix_artist ? ` (${topSong.remix_artist} Remix)` : ''
+    const remixLabel = topSong.remix_artist ? formatRemixLabel(topSong.remix_artist) : ''
+    const remix = remixLabel ? ` ${remixLabel}` : ''
     slides.push({
       id: 'top-song',
       kind: 'top_song',
@@ -133,7 +142,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
     id: 'recap',
     kind: 'recap',
     eyebrow: 'The wrap',
-    title: '2026 in one hit',
+    title: `${year} in one hit`,
     stats: [
       { label: 'hours', value: formatHours(summary.total_hours) },
       ...(isSpotify
@@ -146,7 +155,7 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
       topDj ? `#1 DJ · ${topDj.name}` : undefined,
       topArtist ? `#1 artist · ${topArtist.name}` : undefined,
       topSong ? `#1 song · ${topSong.title}` : undefined,
-    ].filter(Boolean) as string[],
+    ].filter((line): line is string => Boolean(line)),
     footnote: modeLabel(mode),
   })
 

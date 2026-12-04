@@ -1,4 +1,5 @@
 import { toPng } from 'html-to-image'
+import { DEFAULT_WRAPPED_YEAR } from './format'
 
 const EXPORT_PIXEL_RATIO = 3
 
@@ -17,8 +18,7 @@ export async function elementToPngBlob(node: HTMLElement): Promise<Blob> {
       cacheBust: true,
       pixelRatio: EXPORT_PIXEL_RATIO,
       backgroundColor: '#0a0c10',
-      // Google Fonts CSSOM is cross-origin; skip stylesheet inlining noise.
-      // Syne / DM Sans are already applied via computed styles on the node.
+      // Syne / DM Sans are self-hosted via @fontsource so font inlining works offline.
       skipFonts: false,
       style: {
         transform: 'none',
@@ -41,7 +41,11 @@ export async function downloadElementPng(node: HTMLElement, filename: string): P
   URL.revokeObjectURL(url)
 }
 
-export function slideFilename(slideId: string, index: number): string {
+export function slideFilename(
+  slideId: string,
+  index: number,
+  year: number = DEFAULT_WRAPPED_YEAR,
+): string {
   const safe = slideId.replace(/[^a-z0-9-]+/gi, '-').toLowerCase()
-  return `wrapped-2026-${String(index + 1).padStart(2, '0')}-${safe}.png`
+  return `wrapped-${year}-${String(index + 1).padStart(2, '0')}-${safe}.png`
 }

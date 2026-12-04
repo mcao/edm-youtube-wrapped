@@ -33,9 +33,16 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
       ? `Genre distribution bar chart: ${topSummary}.`
       : `Genre distribution bar chart across ${data.length} genres, led by ${topSummary}.`
 
+  const chartHeight = Math.max(220, data.length * 40)
+
   return (
     <div>
-      <div role="img" aria-label={chartLabel} className="h-[28rem] w-full sm:h-[32rem]">
+      <div
+        role="img"
+        aria-label={chartLabel}
+        className="w-full"
+        style={{ height: chartHeight }}
+      >
         <div aria-hidden="true" className="h-full w-full">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart
@@ -56,7 +63,7 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
               <YAxis
                 type="category"
                 dataKey="genre"
-                width={120}
+                width={148}
                 stroke="#9aa3b5"
                 tickLine={false}
                 axisLine={false}
@@ -71,7 +78,7 @@ export function GenreChart({ genres }: { genres: GenreSlice[] }) {
                   borderRadius: 12,
                   color: '#f2efe6',
                 }}
-                formatter={(value) => [`${value}%`, 'Share']}
+                formatter={(value) => [`${value ?? 0}%`, 'Share']}
               />
               <Bar
                 dataKey="share"
