@@ -118,13 +118,14 @@ Copy `.env.example` → `.env` (never commit real keys; never bake them into Doc
 |----------|----------|
 | `YOUTUBE_API_KEY` | YouTube Data API v3 — snippet, contentDetails, top comments |
 | `GEMINI_API_KEY` | Gemini structured outputs for live-set DJs / event / tracklist **and** genre allowlist fallback |
-| `GEMINI_MODEL` | Optional Gemini model id override (applies to live-set parse **and** genre classify). When unset: `gemini-3.8-flash` for live sets, `gemini-3.5-flash-lite` for genres. Do not use shut-down `gemini-2.0-flash` / `gemini-2.0-flash-lite`. |
+| `GEMINI_MODEL` | Optional Gemini model id for live-set tracklist parsing (default: `gemini-3.8-flash`). Do not use shut-down `gemini-2.0-flash`. |
+| `GEMINI_GENRE_MODEL` | Optional Gemini model id for genre allowlist classification (default: `gemini-3.5-flash-lite`). Do not use shut-down `gemini-2.0-flash-lite`. |
 
 Optional:
 
 - `MUSICBRAINZ_USER_AGENT` — override the MusicBrainz User-Agent (default identifies this app; **no API key** — MusicBrainz requires a meaningful UA and ~1 req/s)
 - `WRAPPED_DB_PATH` — override SQLite path (default: repo-root `wrapped.db`; Compose uses `/app/var/wrapped.db`)
-- `WATCH_HISTORY_PATH` — documented default Takeout path: `data/watch-history.json`
+- `WATCH_HISTORY_PATH` — override Takeout `watch-history.json` path when `--input` is omitted (default: `data/watch-history.json`)
 
 ## Ingest CLI
 

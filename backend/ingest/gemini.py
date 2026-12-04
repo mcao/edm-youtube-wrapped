@@ -32,8 +32,20 @@ LIVE_SET_SYSTEM_INSTRUCTION = (
 
 
 def resolve_gemini_model(default: str = DEFAULT_GEMINI_MODEL) -> str:
-    """Model id from GEMINI_MODEL env, else *default* (Flash or Flash-Lite)."""
+    """Model id for live-set parsing from GEMINI_MODEL env, else *default*."""
     return (os.getenv("GEMINI_MODEL") or "").strip() or default
+
+
+def resolve_gemini_genre_model(default: str = DEFAULT_GEMINI_LITE_MODEL) -> str:
+    """Model id for genre classification from GEMINI_GENRE_MODEL env, else *default*."""
+    return (os.getenv("GEMINI_GENRE_MODEL") or "").strip() or default
+
+
+def create_genai_client(api_key: str) -> Any:
+    """Create a reusable google.genai.Client for an ingest run."""
+    from google import genai
+
+    return genai.Client(api_key=api_key)
 
 
 LIVE_SET_SCHEMA: dict[str, Any] = {
@@ -225,7 +237,9 @@ def _heuristic_parse(
         remix_artist = None
         remix_m = re.search(r"\(([^)]*remix[^)]*)\)", body, re.I)
         if remix_m:
-            remix_artist = remix_m.group(1).replace("Remix", "").replace("remix", "").strip(" -")
+            remix_artist = re.sub(
+                r"\bremix\b", "", remix_m.group(1), flags=re.I
+            ).strip(" -")
             body = (body[: remix_m.start()] + body[remix_m.end() :]).strip(" -–—")
 
         if " - " in body:
@@ -263,6 +277,8 @@ def parse_live_set(
     timestamp_text: str,
     api_key: str | None = None,
     use_gemini: bool = True,
+    client: Any = None,
+    video_id: str | None = None,
 ) -> dict[str, Any]:
     if not use_gemini:
         return _heuristic_parse(
@@ -270,22 +286,21 @@ def parse_live_set(
         )
 
     key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY")
-    if not key:
+    if client is None and not key:
         return _heuristic_parse(
             title=title, description=description, timestamp_text=timestamp_text
         )
 
     try:
-        from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=key)
+        genai_client = client if client is not None else create_genai_client(str(key))
         contents = _build_live_set_user_content(
             title=title,
             description=description,
             timestamp_text=timestamp_text,
         )
-        response = client.models.generate_content(
+        response = genai_client.models.generate_content(
             model=resolve_gemini_model(DEFAULT_GEMINI_MODEL),
             contents=contents,
             config=types.GenerateContentConfig(
@@ -302,7 +317,13 @@ def parse_live_set(
         sanitized["from_gemini"] = True
         return sanitized
     except Exception as exc:
-        logger.warning("Gemini live-set parse failed for %r: %s", title, exc)
+        logger.warning(
+            "Gemini live-set parse failed (video_id=%s, title=%r, error=%s: %s)",
+            video_id or "unknown",
+            title,
+            type(exc).__name__,
+            exc,
+        )
         return _heuristic_parse(
             title=title, description=description, timestamp_text=timestamp_text
         )

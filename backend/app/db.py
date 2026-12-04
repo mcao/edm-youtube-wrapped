@@ -22,7 +22,7 @@ def db_path() -> Path:
 def connect(path: Path | None = None) -> sqlite3.Connection:
     target = path or db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), timeout=5.0)
+    conn = sqlite3.connect(str(target), timeout=5.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
@@ -60,9 +60,11 @@ CREATE TABLE IF NOT EXISTS videos (
     gemini_fetched INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE INDEX IF NOT EXISTS idx_videos_classification ON videos(classification);
+
 CREATE TABLE IF NOT EXISTS listens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    video_id TEXT NOT NULL REFERENCES videos(video_id),
+    video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE,
     listened_at TEXT NOT NULL,
     estimated_seconds INTEGER NOT NULL,
     source_header TEXT,
@@ -71,7 +73,7 @@ CREATE TABLE IF NOT EXISTS listens (
 
 CREATE TABLE IF NOT EXISTS tracks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    video_id TEXT NOT NULL REFERENCES videos(video_id),
+    video_id TEXT NOT NULL REFERENCES videos(video_id) ON DELETE CASCADE,
     start_seconds INTEGER NOT NULL DEFAULT 0,
     artist TEXT NOT NULL,
     title TEXT NOT NULL,
@@ -81,11 +83,16 @@ CREATE TABLE IF NOT EXISTS tracks (
 
 CREATE TABLE IF NOT EXISTS genres (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    artist TEXT NOT NULL,
+    artist TEXT NOT NULL COLLATE NOCASE,
     track_title TEXT,
-    tag TEXT NOT NULL,
+    tag TEXT NOT NULL COLLATE NOCASE,
     weight REAL NOT NULL DEFAULT 1.0,
     UNIQUE(artist, track_title, tag)
+);
+
+CREATE TABLE IF NOT EXISTS artist_genre_lookups (
+    artist_key TEXT PRIMARY KEY,
+    looked_up_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS comments_cache (
@@ -106,7 +113,7 @@ CREATE TABLE IF NOT EXISTS spotify_tracks (
 
 CREATE TABLE IF NOT EXISTS spotify_listens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    spotify_track_id TEXT NOT NULL REFERENCES spotify_tracks(spotify_track_id),
+    spotify_track_id TEXT NOT NULL REFERENCES spotify_tracks(spotify_track_id) ON DELETE CASCADE,
     listened_at TEXT NOT NULL,
     duration_seconds INTEGER NOT NULL,
     ms_played INTEGER NOT NULL,

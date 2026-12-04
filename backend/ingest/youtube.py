@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 
 ISO_DURATION_RE = re.compile(
-    r"PT(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?"
+    r"P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)S)?)?"
 )
 
 
@@ -16,12 +16,17 @@ def parse_iso_duration(value: str | None) -> int | None:
     if not value:
         return None
     match = ISO_DURATION_RE.fullmatch(value)
-    if not match:
+    if not match or not any(match.groupdict().values()):
         return None
+    if "T" in value and not any(
+        match.group(part) for part in ("hours", "minutes", "seconds")
+    ):
+        return None
+    days = int(match.group("days") or 0)
     hours = int(match.group("hours") or 0)
     minutes = int(match.group("minutes") or 0)
     seconds = int(match.group("seconds") or 0)
-    return hours * 3600 + minutes * 60 + seconds
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
 def _extract_youtube_error_reasons(resp: httpx.Response) -> set[str]:

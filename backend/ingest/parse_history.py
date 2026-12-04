@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -47,38 +47,61 @@ def resolve_listen_seconds(
     return entry.estimated_seconds
 
 
+def _is_youtube_host(host: str) -> bool:
+    return host == "youtube.com" or host.endswith(".youtube.com")
+
+
+def _is_youtu_be_host(host: str) -> bool:
+    return host == "youtu.be" or host.endswith(".youtu.be")
+
+
 def extract_video_id(url: str) -> str | None:
     if not url:
         return None
-    parsed = urlparse(url)
-    if "youtube.com" in parsed.netloc or "youtu.be" in parsed.netloc:
-        if parsed.path == "/watch":
+    parsed = urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return None
+
+    segments = [seg for seg in parsed.path.split("/") if seg]
+
+    if _is_youtu_be_host(host):
+        if segments and VIDEO_ID_RE.match(segments[0]):
+            return segments[0]
+        return None
+
+    if _is_youtube_host(host):
+        if segments and segments[0] in ("shorts", "live") and len(segments) >= 2:
+            if VIDEO_ID_RE.match(segments[1]):
+                return segments[1]
+            return None
+        if not segments or segments[0] == "watch":
             qs = parse_qs(parsed.query)
             vid = (qs.get("v") or [None])[0]
             if vid and VIDEO_ID_RE.match(vid):
                 return vid
-        # youtu.be/<id>
-        if "youtu.be" in parsed.netloc:
-            candidate = parsed.path.lstrip("/").split("/")[0]
-            if VIDEO_ID_RE.match(candidate):
-                return candidate
-        # music.youtube.com/watch?v=
-        qs = parse_qs(parsed.query)
-        vid = (qs.get("v") or [None])[0]
-        if vid and VIDEO_ID_RE.match(vid):
-            return vid
+        return None
+
     return None
 
 
 def _parse_time(value: str) -> datetime | None:
     if not value:
         return None
-    # Takeout uses ISO-8601 with Z or offset
-    cleaned = value.replace("Z", "+00:00")
+    # Takeout uses ISO-8601 with Z or offset; normalize everything to UTC so
+    # mixed naive and offset-aware timestamps can always be sorted safely.
+    cleaned = value.strip()
+    if cleaned.endswith(("Z", "z")):
+        cleaned = f"{cleaned[:-1]}+00:00"
     try:
-        return datetime.fromisoformat(cleaned)
+        dt = datetime.fromisoformat(cleaned)
     except ValueError:
         return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def load_watch_history(path: Path, year: int = 2026) -> list[HistoryEntry]:
@@ -90,10 +113,7 @@ def load_watch_history(path: Path, year: int = 2026) -> list[HistoryEntry]:
     for item in raw:
         if not isinstance(item, dict):
             continue
-        if item.get("products") and "YouTube" not in item.get("products", []):
-            # Keep entries without products (common) or with YouTube
-            pass
-        title_url = item.get("titleUrl") or item.get("titleUrl".lower()) or ""
+        title_url = item.get("titleUrl") or item.get("titleurl") or ""
         video_id = extract_video_id(title_url)
         if not video_id:
             continue
