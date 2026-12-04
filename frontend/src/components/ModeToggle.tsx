@@ -21,7 +21,7 @@ export function ModeToggle({
 
   return (
     <div
-      role="tablist"
+      role="group"
       aria-label="Listening mode"
       className="relative flex w-full max-w-2xl rounded-full border border-white/10 bg-black/35 p-1 backdrop-blur-md"
     >
@@ -30,15 +30,16 @@ export function ModeToggle({
         return (
           <button
             key={opt.id}
-            role="tab"
-            aria-selected={active}
+            type="button"
+            aria-pressed={active}
             onClick={() => onChange(opt.id)}
-            className={`relative z-10 flex-1 rounded-full px-2 py-2.5 text-center text-[11px] font-semibold tracking-wide transition-colors sm:px-3 sm:text-sm ${
+            className={`relative z-10 flex-1 rounded-full px-2 py-2.5 text-center text-[11px] font-semibold tracking-wide transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid focus-visible:ring-offset-2 focus-visible:ring-offset-ink sm:px-3 sm:text-sm ${
               active ? 'text-ink' : 'text-fog hover:text-paper'
             }`}
           >
             {active && (
               <motion.span
+                aria-hidden="true"
                 layoutId="mode-pill"
                 className="absolute inset-0 -z-10 rounded-full bg-acid shadow-[0_0_24px_rgba(214,255,60,0.25)]"
                 transition={{ type: 'spring', stiffness: 380, damping: 32 }}
