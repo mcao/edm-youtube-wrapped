@@ -947,12 +947,12 @@ def test_split_primary_and_featured_artists_separates_vocalists_and_mashups() ->
     assert primaries == ["Martin Garrix", "Third ≡ Party"]
     assert featured == ["Oaks", "Declan J Donovan"]
 
-    # Mashups keep both halves' producers as primary while separating ft. vocalists
+    # Mashups keep left-side producers as primary and move ft. vocalists + right-side acapellas to secondary
     m_primaries, m_featured = split_primary_and_featured_artists(
         "Martin Garrix & Mesto ft. WILHELM w/ Benny Benassi pres. The Biz"
     )
-    assert m_primaries == ["Martin Garrix", "Mesto", "Benny Benassi", "The Biz"]
-    assert m_featured == ["WILHELM"]
+    assert m_primaries == ["Martin Garrix", "Mesto"]
+    assert m_featured == ["WILHELM", "Benny Benassi", "The Biz"]
 
     # Parenthesized featured credits also go to featured
     p_primaries, p_featured = split_primary_and_featured_artists("John Summit (feat. Hayla)")
@@ -993,7 +993,7 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
                 estimated_seconds=1800,
             )
 
-        # Seed Cinema across 3 versions where Skrillex Remix (6 plays) beats Original (2 plays) & VIP (1 play)
+        # Seed Cinema across 3 versions where Skrillex Remix (6 plays) beats Original (3 plays) & Luca Lush (3 plays)
         _seed_video(
             conn,
             video_id="SetCinema",
@@ -1050,6 +1050,7 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
         assert len(wrapped.top_djs) == 20
         assert len(wrapped.top_artists) == 20
         assert len(wrapped.top_songs) == 20
+        assert wrapped.summary.unique_djs == 23  # 22 DJ Headliners + Skrillex
 
         cinema = wrapped.top_songs[0]
         assert cinema.title == "Cinema"
@@ -1072,6 +1073,81 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
         assert any(a.name == "Gary Go" for a in wrapped_feat.top_artists)
     finally:
         conn.close()
+
+
+def test_stats_dedupes_reversed_collabs_unknown_artists_and_embedded_vip(
+    tmp_path: Path,
+) -> None:
+    db = init_db(tmp_path / "song_overlap_dedupe.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="SetDedupe01",
+            title="Alesso @ Ultra 2026",
+            classification="live_set",
+            event_name="Ultra 2026",
+            duration_seconds=3600,
+            performing_djs=["Alesso"],
+        )
+        # Reversed collab order + Unknown artist for the exact same song
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=0, artist="Alesso & Calvin Harris", title="Under Control"
+        )
+        _seed_track(
+            conn,
+            video_id="SetDedupe01",
+            start_seconds=300,
+            artist="Calvin Harris & Alesso ft. Hurts",
+            title="Under Control (Acappella)",
+        )
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=600, artist="Unknown", title="Under Control"
+        )
+        # Embedded (VIP) in title should group with Original under one unique song
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=900, artist="ALLEYCVT", title="In The Alley"
+        )
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=1200, artist="ALLEYCVT", title="In The Alley (VIP)"
+        )
+        # Mashup stays counted as its own unique song, while right-side Katy Perry is excluded from primary artists
+        _seed_track(
+            conn,
+            video_id="SetDedupe01",
+            start_seconds=1500,
+            artist="Alesso vs. Katy Perry",
+            title="Heroes vs. Firework (Alesso Mashup)",
+        )
+        _seed_listen(
+            conn,
+            video_id="SetDedupe01",
+            listened_at="2026-09-01T20:00:00+00:00",
+            estimated_seconds=2400,
+        )
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+        # 3 unique songs: Under Control (merged 3 rows), In The Alley (merged 2 rows), Heroes vs. Firework (mashup kept)
+        assert wrapped.summary.unique_songs == 3
+        assert wrapped.summary.unique_djs == 1
+
+        by_title = {s.title: s for s in wrapped.top_songs}
+        assert by_title["Under Control"].play_count == 3
+        assert by_title["In The Alley"].play_count == 2
+        assert by_title["In The Alley"].version_count == 2
+        assert {v.label for v in by_title["In The Alley"].versions} == {"Original", "VIP"}
+
+        # Primary artists exclude both ft. Hurts AND mashup right-side Katy Perry
+        primary_names = {a.name for a in wrapped.top_artists}
+        assert primary_names == {"Alesso", "Calvin Harris", "ALLEYCVT"}
+
+        # Including featured & mashup artists brings back Hurts and Katy Perry
+        wrapped_all = build_wrapped(conn, "live_sets", include_featured=True)
+        assert {"Hurts", "Katy Perry"}.issubset({a.name for a in wrapped_all.top_artists})
+    finally:
+        conn.close()
+
 
 
 

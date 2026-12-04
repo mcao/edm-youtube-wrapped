@@ -93,8 +93,8 @@ describe('buildStorySlides', () => {
       accent: '18',
       stats: [
         { label: 'unique sets', value: '6' },
+        { label: 'performing DJs', value: '1' },
         { label: 'unique songs', value: '41' },
-        { label: 'unique artists', value: '23' },
       ],
     })
 
@@ -160,6 +160,7 @@ describe('buildStorySlides', () => {
         tracks_played: 68,
         unique_artists: 29,
         unique_songs: 55,
+        unique_djs: 5,
       },
       top_songs: [
         {
@@ -188,8 +189,8 @@ describe('buildStorySlides', () => {
       accent: '7.5',
       stats: [
         { label: 'unique sets', value: '4' },
+        { label: 'performing DJs', value: '5' },
         { label: 'unique songs', value: '55' },
-        { label: 'unique artists', value: '29' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -550,8 +551,8 @@ describe('buildStorySlides', () => {
       accent: '85',
       stats: [
         { label: 'unique sets', value: '10' },
+        { label: 'performing DJs', value: '1' },
         { label: 'unique songs', value: '175' },
-        { label: 'unique artists', value: '64' },
       ],
     })
     expect(slides.find((s) => s.id === 'top-artist')).toMatchObject({
@@ -577,22 +578,23 @@ describe('buildStorySlides', () => {
         total_listens: 423,
         sets_played: 86,
         tracks_played: 13022,
-        unique_artists: 1028,
-        unique_songs: 1477,
+        unique_artists: 954,
+        unique_songs: 1385,
+        unique_djs: 70,
       },
     })
 
     const slides = buildStorySlides(data, 'live_sets')
     expect(slides.find((s) => s.id === 'hours')?.stats).toEqual([
       { label: 'unique sets', value: '86' },
-      { label: 'unique songs', value: '1,477' },
-      { label: 'unique artists', value: '1,028' },
+      { label: 'performing DJs', value: '70' },
+      { label: 'unique songs', value: '1,385' },
     ])
     expect(slides.find((s) => s.id === 'recap')?.stats).toEqual([
       { label: 'hours', value: '498' },
       { label: 'unique sets', value: '86' },
-      { label: 'artists', value: '1,028' },
-      { label: 'unique songs', value: '1,477' },
+      { label: 'artists', value: '954' },
+      { label: 'unique songs', value: '1,385' },
     ])
   })
 })

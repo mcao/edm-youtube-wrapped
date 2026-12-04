@@ -75,8 +75,11 @@ export function buildStorySlides(data: WrappedResponse, mode: Mode): StorySlide[
           ]
         : [
             { label: 'unique sets', value: formatCount(summary.sets_played) },
+            {
+              label: 'performing DJs',
+              value: formatCount(summary.unique_djs ?? data.top_djs.length),
+            },
             { label: 'unique songs', value: formatCount(summary.unique_songs) },
-            { label: 'unique artists', value: formatCount(summary.unique_artists) },
           ],
     },
   ]

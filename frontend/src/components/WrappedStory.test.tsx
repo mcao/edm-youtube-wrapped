@@ -159,9 +159,10 @@ describe('WrappedStory', () => {
     expect(screen.getByText('13')).toBeInTheDocument() // 12.6 >= 10 -> "13"
     expect(screen.getByText('unique sets')).toBeInTheDocument()
     expect(screen.getByText('9 listens')).toBeInTheDocument()
+    expect(screen.getByText('performing DJs')).toBeInTheDocument()
     expect(screen.getByText('19')).toBeInTheDocument()
     expect(screen.getByText('unique artists')).toBeInTheDocument()
-    expect(screen.getByText('primary artists')).toBeInTheDocument()
+    expect(screen.getByText('(primary only)')).toBeInTheDocument()
     expect(screen.getByText('44')).toBeInTheDocument()
     expect(screen.getByText('unique songs')).toBeInTheDocument()
 
@@ -199,7 +200,7 @@ describe('WrappedStory', () => {
     expect(screen.queryByText('Top festivals & venues')).not.toBeInTheDocument()
     expect(screen.getByText('plays kept (≥45s)')).toBeInTheDocument()
     expect(screen.getByText('unique songs')).toBeInTheDocument()
-    expect(screen.getByText('unique artists')).toBeInTheDocument()
+    expect(screen.getAllByText('unique artists').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('8.5')).toBeInTheDocument()
   })
 
@@ -522,9 +523,9 @@ describe('WrappedStory', () => {
     expect(screen.getByText('Original')).toBeInTheDocument()
     expect(screen.getByText('Luca Lush Remix')).toBeInTheDocument()
 
-    // Toggle featured artists checkbox
+    // Toggle featured & mashup artists checkbox
     const featuredCheckbox = screen.getByRole('checkbox', {
-      name: /Include featured & secondary artists/i,
+      name: /Include featured & mashup artists/i,
     })
     expect(featuredCheckbox).not.toBeChecked()
     fireEvent.click(featuredCheckbox)

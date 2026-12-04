@@ -19,6 +19,7 @@ class SummaryStats(BaseModel):
     tracks_played: int
     unique_artists: int
     unique_songs: int
+    unique_djs: int = 0
 
 
 class TopSet(BaseModel):

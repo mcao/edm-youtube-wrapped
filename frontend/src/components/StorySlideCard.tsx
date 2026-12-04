@@ -57,9 +57,15 @@ export function StorySlideCard({
         </p>
       </header>
 
-      <div className="relative z-10 flex flex-1 flex-col justify-between px-6 pb-7 pt-10">
+      <div
+        className={`relative z-10 flex flex-1 flex-col justify-between px-6 ${
+          slide.kind === 'hours' && (slide.stats?.length ?? 0) >= 3
+            ? 'pb-4 pt-5'
+            : 'pb-7 pt-10'
+        }`}
+      >
         <div>
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.22em] text-acid">
+          <p className="mb-2.5 text-xs font-semibold uppercase tracking-[0.22em] text-acid">
             {slide.eyebrow}
           </p>
           <h3 className="font-display text-[1.65rem] font-extrabold leading-[1.05] tracking-tight text-paper">
@@ -67,7 +73,11 @@ export function StorySlideCard({
           </h3>
 
           {slide.kind === 'hours' && slide.accent && (
-            <p className="mt-8 font-display text-7xl font-extrabold leading-none tracking-tight text-acid">
+            <p
+              className={`font-display font-extrabold leading-none tracking-tight text-acid ${
+                (slide.stats?.length ?? 0) >= 3 ? 'mt-4 text-5xl' : 'mt-8 text-7xl'
+              }`}
+            >
               {slide.accent}
             </p>
           )}
@@ -87,7 +97,9 @@ export function StorySlideCard({
               className={
                 slide.kind === 'recap' && slide.lines.length > 3
                   ? 'mt-4 space-y-1.5'
-                  : 'mt-5 space-y-2'
+                  : slide.kind === 'hours' && (slide.stats?.length ?? 0) >= 3
+                    ? 'mt-2 space-y-1'
+                    : 'mt-5 space-y-2'
               }
             >
               {slide.lines.map((line, i) => (
@@ -107,17 +119,19 @@ export function StorySlideCard({
 
           {slide.stats && (
             <dl
-              className={`mt-8 grid gap-4 ${
-                slide.stats.length > 3 || (slide.kind === 'rhythm' && slide.stats.length > 1)
-                  ? 'grid-cols-2'
-                  : 'grid-cols-1'
+              className={`grid ${
+                slide.stats.length >= 3
+                  ? 'mt-5 grid-cols-2 gap-x-3 gap-y-3.5'
+                  : slide.kind === 'rhythm' && slide.stats.length > 1
+                    ? 'mt-8 grid-cols-2 gap-4'
+                    : 'mt-8 grid-cols-1 gap-4'
               }`}
             >
               {slide.stats.map((stat) => (
-                <div key={stat.label} className="border-l border-white/12 pl-3">
-                  <dt className="text-xs uppercase tracking-[0.16em] text-fog">{stat.label}</dt>
+                <div key={stat.label} className="border-l border-white/12 pl-2.5">
+                  <dt className="text-[10px] uppercase tracking-[0.1em] text-fog">{stat.label}</dt>
                   <dd
-                    className={`mt-1 font-display font-bold text-paper ${
+                    className={`mt-0.5 font-display font-bold text-paper ${
                       slide.kind === 'rhythm' || (slide.stats?.length ?? 0) >= 3
                         ? 'text-2xl'
                         : 'text-3xl'
@@ -152,7 +166,13 @@ export function StorySlideCard({
           )}
         </div>
 
-        <footer className="mt-8 flex items-end justify-between gap-3 border-t border-white/10 pt-4">
+        <footer
+          className={`flex items-end justify-between gap-3 border-t border-white/10 ${
+            slide.kind === 'hours' && (slide.stats?.length ?? 0) >= 3
+              ? 'mt-4 pt-3'
+              : 'mt-8 pt-4'
+          }`}
+        >
           <p className="text-xs text-fog">{slide.footnote || defaultSlideFooter(mode, year)}</p>
           <p className="font-display text-sm font-bold tracking-tight text-paper">
             Wrapped<span className="text-acid">.</span>

@@ -38,19 +38,32 @@ _UMBRELLA_GENRES_LOWER: frozenset[str] = frozenset(g.lower() for g in UMBRELLA_G
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
 _VERSION_PAREN_RE = re.compile(
     r"\s*[\(\[]"
-    r"(?:acapp?ella|original\s+mix|radio\s+edit|extended\s+mix|club\s+mix|"
+    r"(?:"
+    r"acapp?ella|original\s+mix|radio\s+edit|extended\s+mix|club\s+mix|"
     r"live(?:\s+edit)?|intro(?:\s+edit)?|outro(?:\s+edit)?|short\s+edit|"
     r"official\s+(?:music\s+)?video|official\s+audio|lyric\s+video|visualizer|"
-    r"prod\.?\s+by\s+[^\)\]]+)"
+    r"prod\.?\s+by\s+[^\)\]]+|"
+    r"vip|remix|edit|bootleg|flip|mashup|rework|remake|"
+    r"[^\)\]]+\s+(?:remix|edit|bootleg|flip|mashup|rework|remake|vip)"
+    r")"
     r"[\)\]]",
     re.IGNORECASE,
 )
+_NEUTRAL_VERSION_PAREN_RE = re.compile(
+    r"^(?:"
+    r"acapp?ella|original\s+mix|radio\s+edit|extended\s+mix|club\s+mix|"
+    r"live(?:\s+edit)?|intro(?:\s+edit)?|outro(?:\s+edit)?|short\s+edit|"
+    r"official\s+(?:music\s+)?video|official\s+audio|lyric\s+video|visualizer|"
+    r"prod\.?\s+by\s+.+"
+    r")$",
+    re.IGNORECASE,
+)
 _REMIX_LABEL_SUFFIX_RE = re.compile(
-    r"\b(?:remix|edit|bootleg|flip|vip|rework|mashup)\s*$",
+    r"\b(?:remix|edit|bootleg|flip|vip|rework|mashup|remake)\s*$",
     re.IGNORECASE,
 )
 _REMIX_STRIP_SUFFIX_RE = re.compile(
-    r"\s+(?:remix|edit|bootleg|flip|rework|mashup)\s*$",
+    r"\s+(?:remix|edit|bootleg|flip|rework|mashup|remake)\s*$",
     re.IGNORECASE,
 )
 _WS_RE = re.compile(r"\s+")
@@ -74,10 +87,22 @@ def _credits_for_artist_agg(
 
 
 def _base_song_title_key(title: str | None) -> str:
-    """Normalize a song title to group Original + Remix/Acappella/Edit versions together."""
+    """Normalize a song title to group Original + Remix/VIP/Acappella/Edit versions together."""
     cleaned = _VERSION_PAREN_RE.sub("", (title or "").strip()).strip()
     cleaned = _WS_RE.sub(" ", cleaned).lower()
     return cleaned or (title or "").strip().lower()
+
+
+def _extract_embedded_version(title: str | None) -> str | None:
+    """Extract a non-neutral version tag like 'VIP' or 'Opera Edit' embedded in a title."""
+    if not title:
+        return None
+    for match in _VERSION_PAREN_RE.finditer(title):
+        inner = match.group(0).strip()[1:-1].strip()
+        if not inner or _NEUTRAL_VERSION_PAREN_RE.match(inner):
+            continue
+        return inner
+    return None
 
 
 def _format_version_label(remix_artist: str | None) -> str:
@@ -97,6 +122,65 @@ def _remix_version_key(remix_artist: str | None) -> str:
     return canonical_artist_key(stripped) or stripped.lower()
 
 
+def _cluster_song_buckets_by_title(
+    rows: list[tuple[tuple, dict, set[str]]],
+) -> list[list[tuple[tuple, dict]]]:
+    """Cluster same-title song buckets whose artist sets overlap, attaching Unknown-artist rows.
+
+    Handles reversed collaboration order (``Alesso & Calvin Harris`` vs ``Calvin Harris & Alesso``),
+    mashup artist variations sharing a core producer, and ``Unknown`` artist rows matching a real
+    credited song with the same base title.
+    """
+    credited: list[tuple[tuple, dict, set[str]]] = []
+    uncredited: list[tuple[tuple, dict]] = []
+    for bucket_key, data, artist_keys in rows:
+        if artist_keys:
+            credited.append((bucket_key, data, artist_keys))
+        else:
+            uncredited.append((bucket_key, data))
+
+    if not credited:
+        return [[(bk, d) for bk, d in uncredited]] if uncredited else []
+
+    # Union-Find over credited entries sharing any canonical artist key
+    parent = list(range(len(credited)))
+
+    def _find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    owner_by_artist: dict[str, int] = {}
+    for idx, (_, _, artist_keys) in enumerate(credited):
+        for akey in artist_keys:
+            prev = owner_by_artist.get(akey)
+            if prev is None:
+                owner_by_artist[akey] = idx
+            else:
+                _union(prev, idx)
+
+    clusters_map: dict[int, list[tuple[tuple, dict]]] = defaultdict(list)
+    for idx, (bk, data, _) in enumerate(credited):
+        clusters_map[_find(idx)].append((bk, data))
+
+    clusters = list(clusters_map.values())
+    if uncredited:
+        # Attach Unknown-artist rows to the highest-play real cluster for this exact base title
+        top_cluster = max(
+            clusters,
+            key=lambda cl: sum(int(d["play_count"] or 0) for _, d in cl),
+        )
+        top_cluster.extend(uncredited)
+
+    return clusters
+
+
 def _build_grouped_top_songs(
     song_agg: dict[tuple, dict],
     *,
@@ -108,60 +192,92 @@ def _build_grouped_top_songs(
 
     Returns ``(top_songs[:limit], unique_song_family_count)``.
     """
-    families: dict[tuple, dict[str, dict]] = {}
+    by_ns_title: dict[tuple[str, str], list[tuple[tuple, dict, set[str]]]] = defaultdict(list)
 
     for bucket_key, data in song_agg.items():
         if _is_placeholder_song(data):
             continue
 
-        primaries, _ = split_primary_and_featured_artists(data["artist"])
-        lead_artist = primaries[0] if primaries else data["artist"]
-        lead_key = canonical_artist_key(lead_artist) or (lead_artist or "").strip().lower()
         base_title = _base_song_title_key(data["title"])
-
         # Preserve unlinked platform isolation in unified "all" mode so unapproved
         # Spotify <-> YouTube tracks never accidentally merge across platforms.
         if is_all_mode:
             ns = "linked" if bucket_key[0] == "recording" else str(bucket_key[0])
-            family_key: tuple = (ns, lead_key, base_title)
         else:
-            family_key = (lead_key, base_title)
+            ns = ""
 
-        version_map = families.setdefault(family_key, {})
-        remix_raw = (data.get("remix_artist") or "").strip() or None
-        ver_key = _remix_version_key(remix_raw)
+        # Use all non-placeholder artist credits for overlap matching so reversed collabs
+        # ("Alesso & Calvin Harris" vs "Calvin Harris & Alesso") and mashups collapse cleanly.
+        artist_keys = {
+            canonical_artist_key(c) or c.lower()
+            for c in split_artist_credits(data["artist"])
+            if not _is_placeholder_name(c)
+        }
+        by_ns_title[(ns, base_title)].append((bucket_key, data, artist_keys))
 
-        ver_entry = version_map.setdefault(
-            ver_key,
-            {
-                "remix_artist": remix_raw,
-                "artist_counts": defaultdict(int),
-                "title_counts": defaultdict(int),
-                "remix_counts": defaultdict(int),
-                "play_count": 0,
-                "total_seconds": 0,
-                "sources": set(),
-            },
-        )
-        plays = int(data["play_count"] or 0)
-        secs = int(data["total_seconds"] or 0)
-        ver_entry["play_count"] += plays
-        ver_entry["total_seconds"] += secs
-        ver_entry["artist_counts"][data["artist"]] += plays
-        ver_entry["title_counts"][data["title"]] += plays
-        if remix_raw:
-            ver_entry["remix_counts"][remix_raw] += plays
-        if "sources" in data:
-            ver_entry["sources"].update(data["sources"])
-        elif default_badge == "spotify":
-            ver_entry["sources"].add("spotify")
+    all_clusters: list[list[tuple[tuple, dict]]] = []
+    for rows in by_ns_title.values():
+        all_clusters.extend(_cluster_song_buckets_by_title(rows))
 
     grouped_songs: list[TopSong] = []
-    for version_map in families.values():
+    for cluster in all_clusters:
+        version_map: dict[str, dict] = {}
+        for _, data in cluster:
+            remix_raw = (data.get("remix_artist") or "").strip() or None
+            if remix_raw is None:
+                remix_raw = _extract_embedded_version(data.get("title"))
+            ver_key = _remix_version_key(remix_raw)
+
+            ver_entry = version_map.setdefault(
+                ver_key,
+                {
+                    "artist_counts": defaultdict(int),
+                    "real_artist_counts": defaultdict(int),
+                    "title_counts": defaultdict(int),
+                    "remix_counts": defaultdict(int),
+                    "play_count": 0,
+                    "total_seconds": 0,
+                    "sources": set(),
+                },
+            )
+            plays = int(data["play_count"] or 0)
+            secs = int(data["total_seconds"] or 0)
+            ver_entry["play_count"] += plays
+            ver_entry["total_seconds"] += secs
+            ver_entry["artist_counts"][data["artist"]] += plays
+            if not _is_placeholder_name(data["artist"]):
+                ver_entry["real_artist_counts"][data["artist"]] += plays
+            # Clean title for display when stripping version/neutral parens (e.g. (VIP), (Outro Edit), (Acappella))
+            clean_title = data["title"]
+            stripped_t = _VERSION_PAREN_RE.sub("", clean_title).strip()
+            if stripped_t:
+                clean_title = _WS_RE.sub(" ", stripped_t)
+            ver_entry["title_counts"][clean_title] += plays
+            if remix_raw:
+                ver_entry["remix_counts"][remix_raw] += plays
+            if "sources" in data:
+                ver_entry["sources"].update(data["sources"])
+            elif default_badge == "spotify":
+                ver_entry["sources"].add("spotify")
+
         built_versions: list[SongVersion] = []
         family_sources: set[str] = set()
+        # Fallback real artist across the whole family in case one version had "Unknown" artist
+        family_real_artists: dict[str, int] = defaultdict(int)
         for ver_entry in version_map.values():
-            ver_artist = _pick_best_display_name(ver_entry["artist_counts"])
+            for a_disp, cnt in ver_entry["real_artist_counts"].items():
+                family_real_artists[a_disp] += cnt
+        fallback_artist = (
+            _pick_best_display_name(family_real_artists) if family_real_artists else None
+        )
+
+        for ver_entry in version_map.values():
+            if ver_entry["real_artist_counts"]:
+                ver_artist = _pick_best_display_name(ver_entry["real_artist_counts"])
+            elif fallback_artist:
+                ver_artist = fallback_artist
+            else:
+                ver_artist = _pick_best_display_name(ver_entry["artist_counts"])
             ver_title = _pick_best_display_name(ver_entry["title_counts"])
             ver_remix = (
                 _pick_best_display_name(ver_entry["remix_counts"])
@@ -218,7 +334,7 @@ def _build_grouped_top_songs(
         )
 
     grouped_songs.sort(key=lambda s: (s.play_count, s.total_seconds), reverse=True)
-    return grouped_songs[:limit], len(families)
+    return grouped_songs[:limit], len(all_clusters)
 
 
 def _pick_best_display_name(display_counts: dict[str, int]) -> str:
@@ -980,17 +1096,6 @@ def build_wrapped(
     )
     wrapped_year = year if year is not None else _read_wrapped_year(conn, mode=mode)
 
-    summary = SummaryStats(
-        mode=mode,
-        year=wrapped_year,
-        total_hours=round(total_seconds / 3600, 1),
-        total_listens=total_listens,
-        sets_played=sets_played,
-        tracks_played=tracks_played,
-        unique_artists=len(artist_agg),
-        unique_songs=unique_songs,
-    )
-
     set_rows = conn.execute(
         _TOP_SETS_SQL.format(year_clause=year_and),
         year_params,
@@ -1003,7 +1108,7 @@ def build_wrapped(
             dj = clean_dj_name(raw_dj)
             if not dj or _is_placeholder_name(dj):
                 continue
-            key = dj.lower()
+            key = canonical_artist_key(dj) or dj.lower()
             if key in seen:
                 continue
             seen.add(key)
@@ -1052,7 +1157,7 @@ def build_wrapped(
             dj = clean_dj_name(raw_dj)
             if not dj or _is_placeholder_name(dj):
                 continue
-            dj_key = dj.lower()
+            dj_key = canonical_artist_key(dj) or dj.lower()
             if dj_key in seen_in_set:
                 continue
             seen_in_set.add(dj_key)
@@ -1094,6 +1199,18 @@ def build_wrapped(
                     continue
                 fb["dj_display_counts"][dj_key][dj] += listen_count
                 fb["dj_listen_counts"][dj_key] += listen_count
+
+    summary = SummaryStats(
+        mode=mode,
+        year=wrapped_year,
+        total_hours=round(total_seconds / 3600, 1),
+        total_listens=total_listens,
+        sets_played=sets_played,
+        tracks_played=tracks_played,
+        unique_artists=len(artist_agg),
+        unique_songs=unique_songs,
+        unique_djs=len(dj_agg),
+    )
 
     dj_best_name = {
         dj_key: _pick_best_display_name(data["display_counts"])

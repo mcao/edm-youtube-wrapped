@@ -10,6 +10,7 @@ export interface SummaryStats {
   tracks_played: number
   unique_artists: number
   unique_songs: number
+  unique_djs?: number
 }
 
 export interface TopSet {
