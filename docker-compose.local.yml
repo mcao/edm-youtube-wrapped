@@ -1,0 +1,27 @@
+# Opt-in Compose override for using your host SQLite DB (`./wrapped.db`) with Docker.
+# Keeps `docker compose up --build` zero-config for fixture demos via the named volume.
+#
+# Usage (from repo root):
+#   docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+#
+# Why we mount a host directory instead of a single file (`./wrapped.db:/app/var/wrapped.db`):
+#   1. SQLite runs in WAL mode and writes `wrapped.db-wal` and `wrapped.db-shm` beside
+#      `wrapped.db`. Mounting the containing directory keeps WAL sidecars persisted on the
+#      host alongside the database across container restarts and native/Docker runs.
+#   2. Single-file bind mounts fail or create an empty directory on Windows Docker Desktop
+#      and Linux when `./wrapped.db` does not exist yet on first run.
+#
+# Defaults:
+#   - WRAPPED_HOST_DB_DIR defaults to `.` (repo root, where native `python -m ingest` writes
+#     `wrapped.db`). Point it at another folder (e.g. `./db`) if you prefer isolation.
+#   - Host `.env` is already injected by `docker-compose.yml` (`env_file`, `required: false`).
+#   - On Linux, if your host UID/GID differs from 1000:1000, pass:
+#       LOCAL_UID=$(id -u) LOCAL_GID=$(id -g) docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+
+services:
+  backend:
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      WRAPPED_DB_PATH: /app/host-db/wrapped.db
+    volumes:
+      - ${WRAPPED_HOST_DB_DIR:-.}:/app/host-db

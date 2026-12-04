@@ -1,0 +1,362 @@
+import { describe, expect, it } from 'vitest'
+import { buildStorySlides } from './storySlides'
+import type { WrappedResponse } from './types'
+
+function makeWrappedData(overrides: Partial<WrappedResponse> = {}): WrappedResponse {
+  return {
+    summary: {
+      mode: 'live_sets',
+      year: 2025,
+      total_hours: 18.4,
+      total_listens: 14,
+      sets_played: 6,
+      tracks_played: 52,
+      unique_artists: 23,
+      unique_songs: 41,
+    },
+    top_sets: [
+      {
+        video_id: 'abc123',
+        title: 'Charlotte de Witte @ Awakenings Full Set',
+        event_name: 'Awakenings Summer 2025',
+        channel_title: 'Awakenings',
+        thumbnail_url: null,
+        listen_count: 4,
+        total_seconds: 5400,
+        performing_djs: ['Charlotte de Witte', 'Enrico Sangiuliano'],
+      },
+    ],
+    top_djs: [
+      {
+        name: 'Charlotte de Witte',
+        set_count: 3,
+        listen_count: 6,
+        total_seconds: 10800,
+      },
+    ],
+    top_artists: [
+      {
+        name: 'Fred again..',
+        play_count: 9,
+        total_seconds: 2700,
+        sources: ['live_set'],
+      },
+    ],
+    top_songs: [
+      {
+        artist: 'Dom Dolla',
+        title: 'Rhyme Dust',
+        remix_artist: 'John Summit',
+        play_count: 5,
+        total_seconds: 1500,
+        badge: 'live_sets',
+      },
+    ],
+    top_genres: [
+      { genre: 'Melodic Techno', weight: 10, share: 0.3336 },
+      { genre: 'Tech House', weight: 8, share: 0.25 },
+      { genre: 'Drum & Bass', weight: 5, share: 0.1664 },
+      { genre: 'Progressive House', weight: 4, share: 0.125 },
+      { genre: 'Trance', weight: 2, share: 0.075 },
+      { genre: 'UK Garage', weight: 1, share: 0.05 },
+    ],
+    ...overrides,
+  }
+}
+
+describe('buildStorySlides', () => {
+  it('builds the full 8-slide deck for live_sets with dynamic year and rounded top-5 genres', () => {
+    const slides = buildStorySlides(makeWrappedData(), 'live_sets')
+
+    expect(slides.map((slide) => slide.id)).toEqual([
+      'cover',
+      'hours',
+      'top-set',
+      'top-dj',
+      'top-artist',
+      'top-song',
+      'genres',
+      'recap',
+    ])
+
+    const [cover, hours, topSet, topDj, topArtist, topSong, genres, recap] = slides
+
+    expect(cover).toMatchObject({
+      kind: 'cover',
+      eyebrow: 'Year in review · EDM · YouTube',
+      title: '2025 Music Wrapped',
+      accent: 'Live sets only',
+    })
+
+    expect(hours).toMatchObject({
+      kind: 'hours',
+      accent: '18',
+      stats: [
+        { label: 'sets played', value: '6' },
+        { label: 'tracks from setlists', value: '52' },
+      ],
+    })
+
+    expect(topSet).toMatchObject({
+      kind: 'top_set',
+      accent: 'Awakenings Summer 2025',
+      lines: ['Charlotte de Witte · Enrico Sangiuliano', '4 plays'],
+      footnote: 'Charlotte de Witte @ Awakenings Full Set',
+    })
+
+    expect(topDj).toMatchObject({
+      kind: 'top_dj',
+      accent: 'Charlotte de Witte',
+      lines: ['3 sets', '6 plays'],
+    })
+
+    expect(topArtist).toMatchObject({
+      kind: 'top_artist',
+      accent: 'Fred again..',
+      lines: ['9 plays'],
+    })
+
+    expect(topSong).toMatchObject({
+      kind: 'top_song',
+      accent: 'Rhyme Dust (John Summit Remix)',
+      lines: ['Dom Dolla', 'Live sets', '5 plays'],
+    })
+
+    expect(genres.ranks).toEqual([
+      { rank: 1, primary: 'Melodic Techno', secondary: '33.4%' },
+      { rank: 2, primary: 'Tech House', secondary: '25%' },
+      { rank: 3, primary: 'Drum & Bass', secondary: '16.6%' },
+      { rank: 4, primary: 'Progressive House', secondary: '12.5%' },
+      { rank: 5, primary: 'Trance', secondary: '7.5%' },
+    ])
+
+    expect(recap).toMatchObject({
+      kind: 'recap',
+      title: '2025 in one hit',
+      stats: [
+        { label: 'hours', value: '18' },
+        { label: 'sets', value: '6' },
+        { label: 'artists', value: '23' },
+        { label: 'songs', value: '41' },
+      ],
+      lines: [
+        '#1 DJ · Charlotte de Witte',
+        '#1 artist · Fred again..',
+        '#1 song · Rhyme Dust',
+      ],
+      footnote: 'Live sets only',
+    })
+  })
+
+  it('uses combined mode labels and tracks-in-rotation wording', () => {
+    const data = makeWrappedData({
+      summary: {
+        mode: 'combined',
+        year: 2024,
+        total_hours: 7.45,
+        total_listens: 30,
+        sets_played: 4,
+        tracks_played: 68,
+        unique_artists: 29,
+        unique_songs: 55,
+      },
+      top_songs: [
+        {
+          artist: 'Bicep',
+          title: 'Glue',
+          remix_artist: null,
+          play_count: 1,
+          total_seconds: 260,
+          badge: 'both',
+        },
+      ],
+    })
+
+    const slides = buildStorySlides(data, 'combined')
+    const cover = slides.find((s) => s.id === 'cover')
+    const hours = slides.find((s) => s.id === 'hours')
+    const topSong = slides.find((s) => s.id === 'top-song')
+    const recap = slides.find((s) => s.id === 'recap')
+
+    expect(cover).toMatchObject({
+      eyebrow: 'Year in review · EDM · YouTube',
+      title: '2024 Music Wrapped',
+      accent: 'Live sets + YT Music',
+    })
+    expect(hours).toMatchObject({
+      accent: '7.5',
+      stats: [
+        { label: 'sets played', value: '4' },
+        { label: 'tracks in rotation', value: '68' },
+      ],
+    })
+    expect(topSong).toMatchObject({
+      accent: 'Glue',
+      lines: ['Bicep', 'Both', '1 play'],
+    })
+    expect(recap?.footnote).toBe('Live sets + YT Music')
+    expect(recap?.title).toBe('2024 in one hit')
+  })
+
+  it('builds a 6-slide Spotify deck omitting top_set and top_dj when empty', () => {
+    const data = makeWrappedData({
+      summary: {
+        mode: 'spotify',
+        year: 2025,
+        total_hours: 42.2,
+        total_listens: 310,
+        sets_played: 0,
+        tracks_played: 310,
+        unique_artists: 48,
+        unique_songs: 112,
+      },
+      top_sets: [],
+      top_djs: [],
+      top_songs: [
+        {
+          artist: 'Anyma',
+          title: 'Consciousness',
+          remix_artist: 'Eric Prydz Remix',
+          play_count: 14,
+          total_seconds: 4200,
+          badge: 'spotify',
+        },
+      ],
+    })
+
+    const slides = buildStorySlides(data, 'spotify')
+
+    expect(slides.map((slide) => slide.id)).toEqual([
+      'cover',
+      'hours',
+      'top-artist',
+      'top-song',
+      'genres',
+      'recap',
+    ])
+
+    const cover = slides[0]
+    const hours = slides[1]
+    const topSong = slides[3]
+    const recap = slides[5]
+
+    expect(cover).toMatchObject({
+      eyebrow: 'Year in review · EDM · Spotify',
+      title: '2025 Music Wrapped',
+      accent: 'Spotify',
+    })
+    expect(hours).toMatchObject({
+      accent: '42',
+      stats: [
+        { label: 'plays kept', value: '310' },
+        { label: 'tracks streamed', value: '310' },
+      ],
+    })
+    expect(topSong).toMatchObject({
+      accent: 'Consciousness (Eric Prydz Remix)',
+      lines: ['Anyma', 'Spotify', '14 plays'],
+    })
+    expect(recap).toMatchObject({
+      stats: [
+        { label: 'hours', value: '42' },
+        { label: 'plays', value: '310' },
+        { label: 'artists', value: '48' },
+        { label: 'songs', value: '112' },
+      ],
+      lines: ['#1 artist · Fred again..', '#1 song · Consciousness'],
+      footnote: 'Spotify',
+    })
+  })
+
+  it('formats remix labels without duplicating Remix/Edit/Bootleg suffixes', () => {
+    const cases: { remixArtist: string | null; expectedAccent: string }[] = [
+      { remixArtist: 'John Summit Remix', expectedAccent: 'Rhyme Dust (John Summit Remix)' },
+      { remixArtist: 'Chris Avantgarde Edit', expectedAccent: 'Rhyme Dust (Chris Avantgarde Edit)' },
+      { remixArtist: 'Charlotte Bootleg', expectedAccent: 'Rhyme Dust (Charlotte Bootleg)' },
+      { remixArtist: 'Eric Prydz', expectedAccent: 'Rhyme Dust (Eric Prydz Remix)' },
+      { remixArtist: '   ', expectedAccent: 'Rhyme Dust' },
+      { remixArtist: null, expectedAccent: 'Rhyme Dust' },
+    ]
+
+    for (const { remixArtist, expectedAccent } of cases) {
+      const data = makeWrappedData({
+        top_songs: [
+          {
+            artist: 'Dom Dolla',
+            title: 'Rhyme Dust',
+            remix_artist: remixArtist,
+            play_count: 3,
+            total_seconds: 900,
+            badge: 'yt_music',
+          },
+        ],
+      })
+      const topSongSlide = buildStorySlides(data, 'combined').find((s) => s.id === 'top-song')
+      expect(topSongSlide?.accent).toBe(expectedAccent)
+      expect(topSongSlide?.accent).not.toMatch(/Remix Remix/i)
+    }
+  })
+
+  it('handles empty collections, singular counts, and missing year gracefully', () => {
+    const emptyData: WrappedResponse = {
+      summary: {
+        mode: 'live_sets',
+        total_hours: 0,
+        total_listens: 0,
+        sets_played: 0,
+        tracks_played: 0,
+        unique_artists: 0,
+        unique_songs: 0,
+      },
+      top_sets: [],
+      top_djs: [],
+      top_artists: [],
+      top_songs: [],
+      top_genres: [],
+    }
+
+    const emptySlides = buildStorySlides(emptyData, 'live_sets')
+    expect(emptySlides.map((s) => s.id)).toEqual(['cover', 'hours', 'recap'])
+    expect(emptySlides[0].title).toBe('2026 Music Wrapped')
+    expect(emptySlides[1].accent).toBe('0.0')
+    expect(emptySlides[2].title).toBe('2026 in one hit')
+    expect(emptySlides[2].lines).toEqual([])
+
+    const fallbackSetData = makeWrappedData({
+      top_sets: [
+        {
+          video_id: 'solo1',
+          title: 'Boiler Room Warehouse Session',
+          event_name: null,
+          channel_title: 'Boiler Room',
+          thumbnail_url: null,
+          listen_count: 1,
+          total_seconds: 3600,
+          performing_djs: [],
+        },
+      ],
+      top_djs: [
+        {
+          name: 'Peggy Gou',
+          set_count: 1,
+          listen_count: 1,
+          total_seconds: 3600,
+        },
+      ],
+    })
+
+    const fallbackSlides = buildStorySlides(fallbackSetData, 'live_sets')
+    const topSetSlide = fallbackSlides.find((s) => s.id === 'top-set')
+    const topDjSlide = fallbackSlides.find((s) => s.id === 'top-dj')
+
+    expect(topSetSlide).toMatchObject({
+      accent: 'Boiler Room Warehouse Session',
+      lines: ['Unknown DJ', '1 play'],
+      footnote: undefined,
+    })
+    expect(topDjSlide).toMatchObject({
+      accent: 'Peggy Gou',
+      lines: ['1 set', '1 play'],
+    })
+  })
+})
