@@ -1,0 +1,30 @@
+.git
+.github
+.cursor
+**/node_modules
+**/.venv
+**/venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.turbo
+**/dist
+**/build
+**/coverage
+**/.DS_Store
+**/*.log
+.cache
+
+# Never send secrets into the build context
+.env
+.env.*
+!.env.example
+
+# Generated local DB
+wrapped.db
+wrapped.db-*
+
+# Real Takeout (user-provided); fixtures are still copied via data/fixtures
+data/watch-history.json
