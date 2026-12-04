@@ -7,6 +7,8 @@ import re
 import sqlite3
 from collections import defaultdict
 
+from ingest.gemini import clean_dj_name
+
 from .models import (
     GenreSlice,
     Mode,
@@ -20,6 +22,37 @@ from .models import (
 
 DEFAULT_WRAPPED_YEAR = 2026
 _TOPIC_SUFFIX_RE = re.compile(r"\s*-\s*topic$", re.IGNORECASE)
+_PLACEHOLDER_RE = re.compile(
+    r"^(?:id(?:\s*[-–—/]\s*id)*|unknown(?:\s+artist)?|tbd|n/a|unreleased)$",
+    re.IGNORECASE,
+)
+_NON_ALNUM_EDGE_RE = re.compile(r"^[^\w]+|[^\w]+$", re.UNICODE)
+
+
+def _is_placeholder_name(name: str | None) -> bool:
+    """Return True for placeholder artist/track names like ID, ID-ID, Unknown, TBD."""
+    raw = re.sub(r"\s+", " ", (name or "").strip())
+    if not raw:
+        return True
+    if _PLACEHOLDER_RE.match(raw):
+        return True
+    trimmed = _NON_ALNUM_EDGE_RE.sub("", raw).strip()
+    if not trimmed:
+        return False
+    return bool(_PLACEHOLDER_RE.match(trimmed))
+
+
+def _pick_best_display_name(display_counts: dict[str, int]) -> str:
+    """Prefer mixed-case display spelling over ALL-CAPS/all-lower, then highest frequency."""
+
+    def _score(item: tuple[str, int]) -> tuple[int, int, str]:
+        name, count = item
+        has_upper = any(c.isupper() for c in name)
+        has_lower = any(c.islower() for c in name)
+        mixed_case = 1 if (has_upper and has_lower) else 0
+        return (mixed_case, count, name)
+
+    return max(display_counts.items(), key=_score)[0]
 
 _SUMMARY_LIVE_SQL = """
 SELECT
@@ -320,6 +353,7 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
                 sources=["spotify"],
             )
             for data in artist_agg.values()
+            if not _is_placeholder_name(data["name"])
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
@@ -336,6 +370,13 @@ def _build_spotify_wrapped(conn: sqlite3.Connection) -> WrappedResponse:
                 badge="spotify",
             )
             for data in song_agg.values()
+            if not (
+                _is_placeholder_name(data["title"])
+                or (
+                    _is_placeholder_name(data["artist"])
+                    and _is_placeholder_name(data["title"])
+                )
+            )
         ],
         key=lambda s: (s.play_count, s.total_seconds),
         reverse=True,
@@ -387,7 +428,9 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         plays: int,
         seconds: int,
     ) -> None:
-        artist = (artist_raw or "Unknown").strip()
+        artist = (
+            _TOPIC_SUFFIX_RE.sub("", (artist_raw or "").strip()).strip() or "Unknown"
+        )
         title = (title_raw or "Unknown").strip()
         key = (artist.lower(), title.lower(), (remix or "").lower() or None)
         bucket = song_agg.setdefault(
@@ -477,6 +520,20 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
 
     set_rows = conn.execute(_TOP_SETS_SQL).fetchall()
 
+    def _cleaned_set_djs(raw: str | None) -> list[str]:
+        cleaned_list: list[str] = []
+        seen: set[str] = set()
+        for raw_dj in _parse_djs(raw):
+            dj = clean_dj_name(raw_dj)
+            if not dj or _is_placeholder_name(dj):
+                continue
+            key = dj.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned_list.append(dj)
+        return cleaned_list
+
     top_sets = [
         TopSet(
             video_id=r["video_id"],
@@ -486,7 +543,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             thumbnail_url=r["thumbnail_url"],
             listen_count=int(r["listen_count"]),
             total_seconds=int(r["total_seconds"] or 0),
-            performing_djs=_parse_djs(r["performing_djs_json"]),
+            performing_djs=_cleaned_set_djs(r["performing_djs_json"]),
         )
         for r in set_rows
     ]
@@ -507,9 +564,11 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
         """
     ):
         seen_in_set: set[str] = set()
+        listen_count = int(r["listen_count"])
+        secs = int(r["total_seconds"] or 0)
         for raw_dj in _parse_djs(r["performing_djs_json"]):
-            dj = raw_dj.strip()
-            if not dj:
+            dj = clean_dj_name(raw_dj)
+            if not dj or _is_placeholder_name(dj):
                 continue
             dj_key = dj.lower()
             if dj_key in seen_in_set:
@@ -518,20 +577,21 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
             bucket = dj_agg.setdefault(
                 dj_key,
                 {
-                    "name": dj,
+                    "display_counts": defaultdict(int),
                     "set_ids": set(),
                     "listen_count": 0,
                     "total_seconds": 0,
                 },
             )
+            bucket["display_counts"][dj] += listen_count
             bucket["set_ids"].add(r["video_id"])
-            bucket["listen_count"] += int(r["listen_count"])
-            bucket["total_seconds"] += int(r["total_seconds"] or 0)
+            bucket["listen_count"] += listen_count
+            bucket["total_seconds"] += secs
 
     top_djs = sorted(
         [
             TopDJ(
-                name=data["name"],
+                name=_pick_best_display_name(data["display_counts"]),
                 set_count=len(data["set_ids"]),
                 listen_count=data["listen_count"],
                 total_seconds=data["total_seconds"],
@@ -551,6 +611,7 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 sources=sorted(data["sources"]),
             )
             for data in artist_agg.values()
+            if not _is_placeholder_name(data["name"])
         ],
         key=lambda a: (a.play_count, a.total_seconds),
         reverse=True,
@@ -576,6 +637,13 @@ def build_wrapped(conn: sqlite3.Connection, mode: Mode) -> WrappedResponse:
                 badge=badge_for(data["sources"]),  # type: ignore[arg-type]
             )
             for data in song_agg.values()
+            if not (
+                _is_placeholder_name(data["title"])
+                or (
+                    _is_placeholder_name(data["artist"])
+                    and _is_placeholder_name(data["title"])
+                )
+            )
         ],
         key=lambda s: (s.play_count, s.total_seconds),
         reverse=True,

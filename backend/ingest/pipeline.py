@@ -78,13 +78,21 @@ def run_ingest(
     year: int = 2026,
     offline: bool = False,
     use_fixture: bool = False,
+    reclassify: bool = False,
+    reparse_sets: bool = False,
 ) -> dict[str, Any]:
     """
     Ingest watch history and enrich into wrapped.db.
 
     - use_fixture: load data/fixtures/watch-history.json (+ enrichment.json)
     - offline: never call live APIs; use enrichment fixture / heuristics
+    - reclassify: backfill missing category_id / poisoned stubs (online),
+      re-run classify_video across all DB videos, clean '- Topic' tracks, and
+      deduplicate case-variant genres
+    - reparse_sets: re-run Gemini tracklist parsing on live_set videos even if
+      gemini_fetched=1 (preserving existing data on failure and cached genres)
     """
+    history_path: Path | None
     if use_fixture:
         history_path = FIXTURE_HISTORY
     elif input_path is not None:
@@ -95,10 +103,13 @@ def run_ingest(
             history_path = resolve_watch_history_path(None)
         elif DEFAULT_INPUT.exists():
             history_path = DEFAULT_INPUT
+        elif reclassify or reparse_sets:
+            # Maintenance mode against an existing DB without injecting fixtures
+            history_path = None
         else:
             history_path = FIXTURE_HISTORY
 
-    if not history_path.exists():
+    if history_path is not None and not history_path.exists():
         raise FileNotFoundError(
             f"Watch history not found at {history_path}. "
             "Drop Google Takeout watch-history.json at data/watch-history.json "
@@ -125,7 +136,7 @@ def run_ingest(
     fixture_comments: dict[str, list[str]] = enrichment.get("comments") or {}
     fixture_genres: dict[str, list[dict[str, Any]]] = enrichment.get("genres") or {}
 
-    entries = load_watch_history(history_path, year=year)
+    entries = load_watch_history(history_path, year=year) if history_path is not None else []
     unique_ids = sorted({e.video_id for e in entries})
 
     # Header / URL hints from history: preserve YouTube Music metadata if ANY
@@ -154,13 +165,34 @@ def run_ingest(
     with get_connection(target) as conn:
         already_fetched: set[str] = set()
         existing_video_ids: set[str] = set()
-        for row in conn.execute("SELECT video_id, youtube_fetched FROM videos"):
+        prior_classifications: dict[str, str] = {}
+        reclassify_backfill_ids: list[str] = []
+        for row in conn.execute(
+            """
+            SELECT video_id, youtube_fetched, category_id,
+                   duration_seconds, channel_title, classification
+            FROM videos
+            """
+        ):
             vid = row["video_id"]
             existing_video_ids.add(vid)
+            prior_classifications[vid] = row["classification"]
             if row["youtube_fetched"] == 1:
                 already_fetched.add(vid)
+                if reclassify and (
+                    row["category_id"] is None
+                    or (
+                        row["duration_seconds"] == 180
+                        and row["channel_title"] == "Unknown"
+                    )
+                ):
+                    reclassify_backfill_ids.append(vid)
 
-    need_fetch = [vid for vid in unique_ids if vid not in already_fetched]
+    need_fetch_set: set[str] = {vid for vid in unique_ids if vid not in already_fetched}
+    if reclassify and not offline:
+        need_fetch_set.update(reclassify_backfill_ids)
+        need_fetch_set.update(existing_video_ids - already_fetched)
+    need_fetch = sorted(need_fetch_set)
     fetched: dict[str, dict[str, Any]] = {}
     fetched_from_youtube: set[str] = set()
 
@@ -171,9 +203,12 @@ def run_ingest(
         "live_sets_parsed": 0,
         "genres_written": 0,
         "listens_upserted": 0,
+        "reclassified": 0,
+        "topic_tracks_cleaned": 0,
+        "genre_dups_removed": 0,
         "offline": offline,
         "year": year,
-        "input": str(history_path),
+        "input": str(history_path) if history_path is not None else None,
         "db": str(target),
     }
 
@@ -347,6 +382,156 @@ def run_ingest(
                 )
                 stats["listens_upserted"] += 1
 
+            if reclassify:
+                # Build best source_header per video from existing listens
+                db_headers: dict[str, str] = {}
+                for lr in conn.execute(
+                    """
+                    SELECT video_id, source_header
+                    FROM listens
+                    WHERE source_header IS NOT NULL
+                    """
+                ):
+                    vid_l = lr["video_id"]
+                    hdr = lr["source_header"]
+                    if not hdr:
+                        continue
+                    existing_hdr = db_headers.get(vid_l)
+                    if existing_hdr is None or (
+                        _is_yt_music_hint(hdr, None)
+                        and not _is_yt_music_hint(existing_hdr, None)
+                    ):
+                        db_headers[vid_l] = hdr
+
+                all_videos = conn.execute(
+                    """
+                    SELECT video_id, title, description, channel_title,
+                           category_id, duration_seconds, classification
+                    FROM videos
+                    ORDER BY video_id
+                    """
+                ).fetchall()
+
+                for vrow in all_videos:
+                    vid = vrow["video_id"]
+                    meta = history_meta.get(vid, {})
+                    header = meta.get("header")
+                    title_url = meta.get("title_url")
+                    db_hdr = db_headers.get(vid)
+                    if db_hdr and (
+                        not header
+                        or (
+                            _is_yt_music_hint(db_hdr, None)
+                            and not _is_yt_music_hint(header, title_url)
+                        )
+                    ):
+                        header = db_hdr
+
+                    new_cls = classify_video(
+                        duration_seconds=vrow["duration_seconds"],
+                        title=vrow["title"] or "",
+                        description=vrow["description"] or "",
+                        header=header,
+                        title_url=title_url,
+                        category_id=vrow["category_id"],
+                        channel_title=vrow["channel_title"],
+                    )
+                    current_cls = vrow["classification"]
+                    prev_cls = prior_classifications.get(vid, current_cls)
+
+                    if current_cls != new_cls:
+                        conn.execute(
+                            "UPDATE videos SET classification = ? WHERE video_id = ?",
+                            (new_cls, vid),
+                        )
+
+                    if prev_cls != new_cls:
+                        stats["reclassified"] += 1
+                        if prev_cls == "live_set" and new_cls != "live_set":
+                            conn.execute(
+                                "DELETE FROM tracks WHERE video_id = ?",
+                                (vid,),
+                            )
+                            conn.execute(
+                                """
+                                UPDATE videos
+                                SET gemini_fetched = 0,
+                                    performing_djs_json = NULL,
+                                    event_name = NULL
+                                WHERE video_id = ?
+                                """,
+                                (vid,),
+                            )
+                        elif prev_cls == "yt_music" and new_cls != "yt_music":
+                            conn.execute(
+                                "DELETE FROM tracks WHERE video_id = ?",
+                                (vid,),
+                            )
+
+                # Clean trailing " - Topic" on pre-existing yt_music rows in tracks
+                topic_rows = conn.execute(
+                    """
+                    SELECT t.id, t.video_id, t.start_seconds, t.artist, t.title
+                    FROM tracks t
+                    JOIN videos v ON v.video_id = t.video_id
+                    WHERE v.classification = 'yt_music'
+                    ORDER BY t.id
+                    """
+                ).fetchall()
+                for trow in topic_rows:
+                    raw_artist = trow["artist"] or ""
+                    if not _TOPIC_SUFFIX_RE.search(raw_artist):
+                        continue
+                    cleaned_artist = _clean_channel_artist(raw_artist)
+                    if cleaned_artist == raw_artist:
+                        continue
+                    existing_clean = conn.execute(
+                        """
+                        SELECT id FROM tracks
+                        WHERE video_id = ? AND start_seconds = ? AND artist = ? AND title = ?
+                        """,
+                        (
+                            trow["video_id"],
+                            trow["start_seconds"],
+                            cleaned_artist,
+                            trow["title"],
+                        ),
+                    ).fetchone()
+                    if existing_clean is not None:
+                        conn.execute("DELETE FROM tracks WHERE id = ?", (trow["id"],))
+                    else:
+                        conn.execute(
+                            "UPDATE tracks SET artist = ? WHERE id = ?",
+                            (cleaned_artist, trow["id"]),
+                        )
+                    stats["topic_tracks_cleaned"] += 1
+
+                # Deduplicate pre-M2 case-variant rows in genres, keeping highest weight
+                seen_genre_keys: set[tuple[str, str, str]] = set()
+                dup_genre_ids: list[int] = []
+                for grow in conn.execute(
+                    """
+                    SELECT id, artist, COALESCE(track_title, '') AS track_title, tag, weight
+                    FROM genres
+                    ORDER BY weight DESC, id ASC
+                    """
+                ):
+                    gkey = (
+                        (grow["artist"] or "").strip().lower(),
+                        (grow["track_title"] or ""),
+                        (grow["tag"] or "").strip().lower(),
+                    )
+                    if gkey in seen_genre_keys:
+                        dup_genre_ids.append(int(grow["id"]))
+                    else:
+                        seen_genre_keys.add(gkey)
+                if dup_genre_ids:
+                    conn.executemany(
+                        "DELETE FROM genres WHERE id = ?",
+                        [(gid,) for gid in dup_genre_ids],
+                    )
+                    stats["genre_dups_removed"] = len(dup_genre_ids)
+
             # Song-like (yt_music): treat as single-track rows for artist/song charts
             yt_rows = conn.execute(
                 """
@@ -361,7 +546,7 @@ def run_ingest(
                 title = row["title"] or "Unknown"
                 if " - " in title:
                     left, right = title.split(" - ", 1)
-                    artist, title = left.strip(), right.strip()
+                    artist, title = _clean_channel_artist(left), right.strip()
                 conn.execute(
                     """
                     INSERT INTO tracks (video_id, start_seconds, artist, title, remix_artist)
@@ -371,17 +556,30 @@ def run_ingest(
                     (row["video_id"], artist, title),
                 )
 
-            live_rows = [
-                dict(r)
-                for r in conn.execute(
-                    """
-                    SELECT video_id, title, description, gemini_fetched
-                    FROM videos
-                    WHERE classification = 'live_set' AND gemini_fetched = 0
-                    ORDER BY video_id
-                    """
-                ).fetchall()
-            ]
+            if reparse_sets:
+                live_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT video_id, title, description, gemini_fetched
+                        FROM videos
+                        WHERE classification = 'live_set'
+                        ORDER BY video_id
+                        """
+                    ).fetchall()
+                ]
+            else:
+                live_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        """
+                        SELECT video_id, title, description, gemini_fetched
+                        FROM videos
+                        WHERE classification = 'live_set' AND gemini_fetched = 0
+                        ORDER BY video_id
+                        """
+                    ).fetchall()
+                ]
 
         # Preload comments cache in bulk before Phase 2
         cached_comments: dict[str, list[str]] = {}
@@ -396,6 +594,13 @@ def run_ingest(
         # Phase 2: Per-live-set comment fetch + Gemini parse (each set commits independently)
         for row in live_rows:
             vid = row["video_id"]
+            if row["gemini_fetched"] == 1 and (offline or not gemini_key):
+                logger.warning(
+                    "Skipping reparse of live_set %s (already gemini_fetched=1; requires online Gemini)",
+                    vid,
+                )
+                continue
+
             comments: list[str] = []
             comments_ok = True
             if offline:
@@ -448,6 +653,13 @@ def run_ingest(
                 gemini_ok = (
                     bool(parsed.get("from_gemini")) and not offline and comments_ok
                 )
+
+            if row["gemini_fetched"] == 1 and not gemini_ok:
+                logger.warning(
+                    "Gemini reparse failed for live_set %s; preserving existing tracks and metadata",
+                    vid,
+                )
+                continue
 
             with get_connection(target) as conn:
                 conn.execute(
@@ -592,12 +804,20 @@ def run_ingest(
             """,
             (_now(),),
         )
-        conn.execute(
-            """
-            INSERT INTO meta (key, value) VALUES ('wrapped_year', ?)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value
-            """,
-            (str(year),),
-        )
+        if history_path is not None:
+            conn.execute(
+                """
+                INSERT INTO meta (key, value) VALUES ('wrapped_year', ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value
+                """,
+                (str(year),),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO meta (key, value) VALUES ('wrapped_year', ?)
+                """,
+                (str(year),),
+            )
 
     return stats
