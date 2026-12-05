@@ -465,7 +465,7 @@ def test_h2_genre_weights_normalized_per_artist_live_sets_and_combined(tmp_path:
                 estimated_seconds=200,
                 source_header="YouTube Music",
             )
-        _seed_genre(conn, artist="WeightedArtist", tag="House", weight=1.0)
+        _seed_genre(conn, artist="WeightedArtist", tag="Tech House", weight=1.0)
         _seed_genre(conn, artist="WeightedArtist", tag="Garage", weight=0.5)
         conn.commit()
 
@@ -486,8 +486,8 @@ def test_h2_genre_weights_normalized_per_artist_live_sets_and_combined(tmp_path:
         comb_genres = {g.genre: g for g in combined.top_genres}
         assert comb_genres["Techno"].weight == pytest.approx(10.0)
         assert comb_genres["Techno"].share == pytest.approx(1 / 3, abs=1e-4)
-        assert comb_genres["House"].weight == pytest.approx(6.67, abs=0.01)
-        assert comb_genres["House"].share == pytest.approx((2 / 3) / 3, abs=1e-4)
+        assert comb_genres["Tech House"].weight == pytest.approx(6.67, abs=0.01)
+        assert comb_genres["Tech House"].share == pytest.approx((2 / 3) / 3, abs=1e-4)
         assert comb_genres["Garage"].weight == pytest.approx(3.33, abs=0.01)
         assert comb_genres["Garage"].share == pytest.approx((1 / 3) / 3, abs=1e-4)
         for tag in ("Tag1", "Tag2", "Tag3", "Tag4", "Tag5"):

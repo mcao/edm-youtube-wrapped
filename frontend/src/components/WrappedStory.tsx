@@ -178,40 +178,56 @@ export function WrappedStory({
           </motion.div>
           <div className="grid grid-cols-2 gap-x-6 gap-y-5 border-t border-white/10 pt-6 sm:grid-cols-3 sm:border-l sm:border-t-0 sm:pl-8 sm:pt-0">
             {!isSpotify ? (
-              <div>
-                <p className="font-display text-4xl font-bold text-paper">
-                  {formatCount(summary.sets_played)}
-                </p>
-                <p className="text-sm text-fog">unique sets</p>
-                {summary.total_listens > 0 && (
-                  <p className="mt-0.5 text-xs text-fog/70">
-                    {formatListens(summary.total_listens)}
+              <>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.sets_played)}
                   </p>
-                )}
-              </div>
+                  <p className="text-sm text-fog">unique sets</p>
+                  {summary.total_listens > 0 && (
+                    <p className="mt-0.5 text-xs text-fog/70">
+                      {formatListens(summary.total_listens)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.unique_djs ?? data.top_djs.length)}
+                  </p>
+                  <p className="text-sm text-fog">performing DJs</p>
+                </div>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.unique_songs)}
+                  </p>
+                  <p className="text-sm text-fog">unique songs</p>
+                </div>
+              </>
             ) : (
-              <div>
-                <p className="font-display text-4xl font-bold text-paper">
-                  {formatCount(summary.total_listens)}
-                </p>
-                <p className="text-sm text-fog">plays kept (≥45s)</p>
-              </div>
+              <>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.total_listens)}
+                  </p>
+                  <p className="text-sm text-fog">plays kept (≥45s)</p>
+                </div>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.unique_songs)}
+                  </p>
+                  <p className="text-sm text-fog">unique songs</p>
+                </div>
+                <div>
+                  <p className="font-display text-4xl font-bold text-paper">
+                    {formatCount(summary.unique_artists)}
+                  </p>
+                  <p className="text-sm text-fog">unique artists</p>
+                  <p className="mt-0.5 text-xs text-fog/70">
+                    {includeFeatured ? 'incl. featured' : 'primary artists'}
+                  </p>
+                </div>
+              </>
             )}
-            <div>
-              <p className="font-display text-4xl font-bold text-paper">
-                {formatCount(summary.unique_songs)}
-              </p>
-              <p className="text-sm text-fog">unique songs</p>
-            </div>
-            <div>
-              <p className="font-display text-4xl font-bold text-paper">
-                {formatCount(summary.unique_artists)}
-              </p>
-              <p className="text-sm text-fog">unique artists</p>
-              <p className="mt-0.5 text-xs text-fog/70">
-                {includeFeatured ? 'incl. featured' : 'primary artists'}
-              </p>
-            </div>
           </div>
         </div>
       </StorySection>
@@ -333,35 +349,48 @@ export function WrappedStory({
               ) : (
                 <RankList
                   initialLimit={5}
-                  items={data.top_festivals.map((fest, i) => ({
-                    key: fest.name,
-                    rank: i + 1,
-                    primary: fest.name,
-                    secondary: (
-                      <>
-                        <Chip tone="ember">
-                          {fest.set_count} set{fest.set_count === 1 ? '' : 's'}
-                        </Chip>
-                        {fest.djs.map((dj, idx) => (
-                          <Chip key={`${fest.name}-${dj}-${idx}`} tone="acid">
-                            {dj}
+                  items={data.top_festivals.map((fest, i) => {
+                    const yearEntries = Object.entries(fest.year_counts ?? {}).sort(([a], [b]) =>
+                      b.localeCompare(a),
+                    )
+                    const festDisplayName =
+                      yearEntries.length === 1 ? `${fest.name} ${yearEntries[0][0]}` : fest.name
+                    return {
+                      key: fest.name,
+                      rank: i + 1,
+                      primary: festDisplayName,
+                      secondary: (
+                        <>
+                          <Chip tone="ember">
+                            {fest.set_count} set{fest.set_count === 1 ? '' : 's'}
                           </Chip>
-                        ))}
-                      </>
-                    ),
-                    meta: (
-                      <div className="space-y-0.5">
-                        <div className="font-medium text-paper">
-                          {formatListens(fest.listen_count)}
-                        </div>
-                        {fest.total_seconds > 0 && (
-                          <div className="text-xs text-fog">
-                            {formatDuration(fest.total_seconds)}
+                          {yearEntries.length > 1 &&
+                            yearEntries.slice(0, 5).map(([yr, count]) => (
+                              <Chip key={`${fest.name}-yr-${yr}`} tone="teal">
+                                {yr}: {count}
+                              </Chip>
+                            ))}
+                          {fest.djs.map((dj, idx) => (
+                            <Chip key={`${fest.name}-${dj}-${idx}`} tone="acid">
+                              {dj}
+                            </Chip>
+                          ))}
+                        </>
+                      ),
+                      meta: (
+                        <div className="space-y-0.5">
+                          <div className="font-medium text-paper">
+                            {formatListens(fest.listen_count)}
                           </div>
-                        )}
-                      </div>
-                    ),
-                  }))}
+                          {fest.total_seconds > 0 && (
+                            <div className="text-xs text-fog">
+                              {formatDuration(fest.total_seconds)}
+                            </div>
+                          )}
+                        </div>
+                      ),
+                    }
+                  })}
                 />
               )}
             </StorySection>
@@ -370,8 +399,17 @@ export function WrappedStory({
       )}
 
       <StorySection eyebrow="Catalog" title="Top artists" subtitle={artistSubtitle(mode)}>
-        {onToggleIncludeFeatured && (
-          <div className="mb-4">
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <span className="inline-flex items-baseline gap-1.5 rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-xs text-fog">
+            <strong className="font-display text-sm font-bold text-paper">
+              {formatCount(summary.unique_artists)}
+            </strong>
+            <span>unique artists</span>
+            <span className="text-fog/70">
+              ({includeFeatured ? 'incl. featured & mashups' : 'primary only'})
+            </span>
+          </span>
+          {onToggleIncludeFeatured && (
             <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-full border border-white/12 bg-white/[0.03] px-3.5 py-1.5 text-xs text-fog transition hover:border-white/25 hover:text-paper">
               <input
                 type="checkbox"
@@ -379,10 +417,10 @@ export function WrappedStory({
                 onChange={(e) => onToggleIncludeFeatured(e.target.checked)}
                 className="h-3.5 w-3.5 rounded border-white/30 bg-ink accent-acid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-acid"
               />
-              <span>Include featured &amp; secondary artists (vocalists, ft.)</span>
+              <span>Include featured &amp; mashup artists (vocalists, ft., vs.)</span>
             </label>
-          </div>
-        )}
+          )}
+        </div>
         {data.top_artists.length === 0 ? (
           <EmptyListMessage message="No artists found for this listening mode yet." />
         ) : (

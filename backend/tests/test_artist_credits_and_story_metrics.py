@@ -309,8 +309,8 @@ def test_spotify_mode_splits_collab_artists_and_preserves_song_artist(
 
 
 def test_umbrella_genre_downweighting_preserves_h2_normalization(tmp_path: Path) -> None:
-    assert UMBRELLA_GENRES == frozenset({"Electronic", "Dance", "EDM", "Club"})
-    assert UMBRELLA_GENRE_FACTOR == pytest.approx(0.25)
+    assert {"Electronic", "Dance", "EDM", "Club", "House", "Pop"}.issubset(UMBRELLA_GENRES)
+    assert UMBRELLA_GENRE_FACTOR == pytest.approx(0.0)
 
     db = init_db(tmp_path / "umbrella.db")
     conn = connect(db)
@@ -321,10 +321,10 @@ def test_umbrella_genre_downweighting_preserves_h2_normalization(tmp_path: Path)
             title="Umbrella Balance Set",
             classification="live_set",
             event_name="Red Rocks 2026",
-            duration_seconds=1200,
-            performing_djs=["DJ Umbrella"],
+            duration_seconds=1800,
+            performing_djs=["SpecificArtist"],
         )
-        # Artist 1: specific + umbrella tags (10 plays)
+        # Artist 1: specific EDM + broad umbrella + meta-tag + crossover (10 plays)
         _seed_track(conn, video_id="SetUmb00001", start_seconds=0, artist="SpecificArtist", title="Song A")
         # Artist 2: umbrella-only tags (10 plays)
         _seed_track(conn, video_id="SetUmb00001", start_seconds=600, artist="UmbrellaOnlyArtist", title="Song B")
@@ -334,13 +334,16 @@ def test_umbrella_genre_downweighting_preserves_h2_normalization(tmp_path: Path)
                 conn,
                 video_id="SetUmb00001",
                 listened_at=f"2026-07-{day:02d}T21:00:00+00:00",
-                estimated_seconds=1200,
+                estimated_seconds=1800,
             )
 
-        # SpecificArtist: Electronic (1.0 -> 0.25), EDM (1.0 -> 0.25), Progressive House (1.0), Electro House (1.0)
-        # Adjusted sum = 2.5 => Electronic = 0.1 * 10 = 1.0, EDM = 1.0, Prog House = 4.0, Electro House = 4.0 (sum = 10.0!)
+        # SpecificArtist: Electronic/EDM/House/Pop dropped (0x), Special Purpose Artist excluded,
+        # Progressive House (1.0) + Electro House (1.0) split 10 plays evenly (5.0 each).
         _seed_genre(conn, artist="SpecificArtist", tag="Electronic", weight=1.0)
         _seed_genre(conn, artist="SpecificArtist", tag="EDM", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="House", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="Pop", weight=1.0)
+        _seed_genre(conn, artist="SpecificArtist", tag="Special Purpose Artist", weight=1.0)
         _seed_genre(conn, artist="SpecificArtist", tag="Progressive House", weight=1.0)
         _seed_genre(conn, artist="SpecificArtist", tag="Electro House", weight=1.0)
 
@@ -357,15 +360,26 @@ def test_umbrella_genre_downweighting_preserves_h2_normalization(tmp_path: Path)
         assert sum(g.weight for g in wrapped.top_genres) == pytest.approx(20.0, abs=0.02)
         assert sum(g.share for g in wrapped.top_genres) == pytest.approx(1.0, abs=0.002)
 
-        # SpecificArtist's subgenres beat its down-weighted umbrella tags 4:1
-        assert by_genre["Progressive House"].weight == pytest.approx(4.0)
-        assert by_genre["Electro House"].weight == pytest.approx(4.0)
-        assert by_genre["Electronic"].weight == pytest.approx(1.0)
-        assert by_genre["EDM"].weight == pytest.approx(1.0)
+        # Meta-tag and broad umbrellas dropped for SpecificArtist; specific subgenres get full mass
+        assert "Special Purpose Artist" not in by_genre
+        assert "Electronic" not in by_genre
+        assert "EDM" not in by_genre
+        assert "House" not in by_genre
+        assert "Pop" not in by_genre
+        assert by_genre["Progressive House"].weight == pytest.approx(5.0)
+        assert by_genre["Electro House"].weight == pytest.approx(5.0)
+        assert by_genre["Progressive House"].top_artists == ["SpecificArtist"]
+        assert by_genre["Electro House"].top_artists == ["SpecificArtist"]
 
         # UmbrellaOnlyArtist's tags remain full strength (5.0 each, summing to 10.0)
         assert by_genre["Dance"].weight == pytest.approx(5.0)
         assert by_genre["Club"].weight == pytest.approx(5.0)
+        assert by_genre["Dance"].top_artists == ["UmbrellaOnlyArtist"]
+
+        # TopArtist carries top_songs and top_sets highlights
+        by_artist = {a.name: a for a in wrapped.top_artists}
+        assert [s.title for s in by_artist["SpecificArtist"].top_songs] == ["Song A"]
+        assert [s.title for s in by_artist["SpecificArtist"].top_sets] == ["Umbrella Balance Set"]
     finally:
         conn.close()
 
@@ -755,6 +769,7 @@ def test_api_wrapped_returns_festivals_monthly_and_rhythm_contract(
                 "Sunday",
             }
             assert rhythm["active_days"] >= 1
+            assert rhythm["timezone"] == "UTC"
 
             if mode == "spotify":
                 assert body["top_festivals"] == []
@@ -767,10 +782,90 @@ def test_api_wrapped_returns_festivals_monthly_and_rhythm_contract(
                     "listen_count",
                     "total_seconds",
                     "djs",
+                    "year_counts",
                 }
                 assert fest["set_count"] >= 1
                 assert fest["listen_count"] >= 1
                 assert isinstance(fest["djs"], list)
+                assert isinstance(fest["year_counts"], dict)
+
+        # Timezone query parameter shifts listening_rhythm buckets and reports timezone
+        la_resp = client.get("/api/wrapped?mode=live_sets&tz=America/Los_Angeles")
+        assert la_resp.status_code == 200
+        la_rhythm = la_resp.json()["listening_rhythm"]
+        assert la_rhythm is not None
+        assert la_rhythm["timezone"] == "America/Los_Angeles"
+
+
+def test_timezone_conversion_and_festival_year_counts(tmp_path: Path) -> None:
+    db = init_db(tmp_path / "tz_years.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="Ultra2025A",
+            title="Martin Garrix @ Ultra Miami 2025",
+            classification="live_set",
+            event_name="Ultra Miami 2025",
+            duration_seconds=3600,
+            performing_djs=["Martin Garrix"],
+        )
+        _seed_video(
+            conn,
+            video_id="Ultra2026A",
+            title="Alesso @ Ultra Miami 2026",
+            classification="live_set",
+            event_name="Ultra Miami 2026",
+            duration_seconds=3600,
+            performing_djs=["Alesso"],
+        )
+        _seed_video(
+            conn,
+            video_id="Ultra2026B",
+            title="Calvin Harris @ Ultra Miami 2026",
+            classification="live_set",
+            event_name="Ultra Miami 2026",
+            duration_seconds=3600,
+            performing_djs=["Calvin Harris"],
+        )
+        # 2026-07-15T03:00:00Z -> 2026-07-14 20:00 (8 PM PDT, Tuesday) in America/Los_Angeles
+        for vid in ("Ultra2025A", "Ultra2026A", "Ultra2026B"):
+            _seed_listen(
+                conn,
+                video_id=vid,
+                listened_at="2026-07-15T03:00:00+00:00",
+                estimated_seconds=3600,
+            )
+        conn.commit()
+
+        utc_wrapped = build_wrapped(conn, "live_sets")
+        assert utc_wrapped.listening_rhythm is not None
+        assert utc_wrapped.listening_rhythm.timezone == "UTC"
+        assert utc_wrapped.listening_rhythm.peak_hour == 3
+        assert utc_wrapped.listening_rhythm.peak_period == "Late Night"
+        assert utc_wrapped.listening_rhythm.peak_weekday == "Wednesday"
+
+        la_wrapped = build_wrapped(conn, "live_sets", tz_name="America/Los_Angeles")
+        assert la_wrapped.listening_rhythm is not None
+        assert la_wrapped.listening_rhythm.timezone == "America/Los_Angeles"
+        assert la_wrapped.listening_rhythm.peak_hour == 20
+        assert la_wrapped.listening_rhythm.peak_period == "Evening"
+        assert la_wrapped.listening_rhythm.peak_weekday == "Tuesday"
+
+        # Invalid timezone safely falls back to UTC
+        bad_tz = build_wrapped(conn, "live_sets", tz_name="Not/A_Real_Zone")
+        assert bad_tz.listening_rhythm is not None
+        assert bad_tz.listening_rhythm.timezone == "UTC"
+        assert bad_tz.listening_rhythm.peak_hour == 3
+
+        # Festival year_counts counts unique sets per festival year sorted newest-first
+        assert len(utc_wrapped.top_festivals) == 1
+        ultra = utc_wrapped.top_festivals[0]
+        assert ultra.name == "Ultra Miami"
+        assert ultra.set_count == 3
+        assert ultra.year_counts == {"2026": 2, "2025": 1}
+    finally:
+        conn.close()
 
 
 def test_collect_genre_lookup_artists_splits_collabs_protects_duos_and_skips_placeholders() -> None:
@@ -947,12 +1042,12 @@ def test_split_primary_and_featured_artists_separates_vocalists_and_mashups() ->
     assert primaries == ["Martin Garrix", "Third ≡ Party"]
     assert featured == ["Oaks", "Declan J Donovan"]
 
-    # Mashups keep both halves' producers as primary while separating ft. vocalists
+    # Mashups keep left-side producers as primary and move ft. vocalists + right-side acapellas to secondary
     m_primaries, m_featured = split_primary_and_featured_artists(
         "Martin Garrix & Mesto ft. WILHELM w/ Benny Benassi pres. The Biz"
     )
-    assert m_primaries == ["Martin Garrix", "Mesto", "Benny Benassi", "The Biz"]
-    assert m_featured == ["WILHELM"]
+    assert m_primaries == ["Martin Garrix", "Mesto"]
+    assert m_featured == ["WILHELM", "Benny Benassi", "The Biz"]
 
     # Parenthesized featured credits also go to featured
     p_primaries, p_featured = split_primary_and_featured_artists("John Summit (feat. Hayla)")
@@ -993,7 +1088,7 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
                 estimated_seconds=1800,
             )
 
-        # Seed Cinema across 3 versions where Skrillex Remix (6 plays) beats Original (2 plays) & VIP (1 play)
+        # Seed Cinema across 3 versions where Skrillex Remix (6 plays) beats Original (3 plays) & Luca Lush (3 plays)
         _seed_video(
             conn,
             video_id="SetCinema",
@@ -1050,6 +1145,7 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
         assert len(wrapped.top_djs) == 20
         assert len(wrapped.top_artists) == 20
         assert len(wrapped.top_songs) == 20
+        assert wrapped.summary.unique_djs == 23  # 22 DJ Headliners + Skrillex
 
         cinema = wrapped.top_songs[0]
         assert cinema.title == "Cinema"
@@ -1072,6 +1168,81 @@ def test_stats_groups_remixes_with_dominant_version_as_master_and_returns_top_20
         assert any(a.name == "Gary Go" for a in wrapped_feat.top_artists)
     finally:
         conn.close()
+
+
+def test_stats_dedupes_reversed_collabs_unknown_artists_and_embedded_vip(
+    tmp_path: Path,
+) -> None:
+    db = init_db(tmp_path / "song_overlap_dedupe.db")
+    conn = connect(db)
+    try:
+        _seed_video(
+            conn,
+            video_id="SetDedupe01",
+            title="Alesso @ Ultra 2026",
+            classification="live_set",
+            event_name="Ultra 2026",
+            duration_seconds=3600,
+            performing_djs=["Alesso"],
+        )
+        # Reversed collab order + Unknown artist for the exact same song
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=0, artist="Alesso & Calvin Harris", title="Under Control"
+        )
+        _seed_track(
+            conn,
+            video_id="SetDedupe01",
+            start_seconds=300,
+            artist="Calvin Harris & Alesso ft. Hurts",
+            title="Under Control (Acappella)",
+        )
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=600, artist="Unknown", title="Under Control"
+        )
+        # Embedded (VIP) in title should group with Original under one unique song
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=900, artist="ALLEYCVT", title="In The Alley"
+        )
+        _seed_track(
+            conn, video_id="SetDedupe01", start_seconds=1200, artist="ALLEYCVT", title="In The Alley (VIP)"
+        )
+        # Mashup stays counted as its own unique song, while right-side Katy Perry is excluded from primary artists
+        _seed_track(
+            conn,
+            video_id="SetDedupe01",
+            start_seconds=1500,
+            artist="Alesso vs. Katy Perry",
+            title="Heroes vs. Firework (Alesso Mashup)",
+        )
+        _seed_listen(
+            conn,
+            video_id="SetDedupe01",
+            listened_at="2026-09-01T20:00:00+00:00",
+            estimated_seconds=2400,
+        )
+        conn.commit()
+
+        wrapped = build_wrapped(conn, "live_sets")
+        # 3 unique songs: Under Control (merged 3 rows), In The Alley (merged 2 rows), Heroes vs. Firework (mashup kept)
+        assert wrapped.summary.unique_songs == 3
+        assert wrapped.summary.unique_djs == 1
+
+        by_title = {s.title: s for s in wrapped.top_songs}
+        assert by_title["Under Control"].play_count == 3
+        assert by_title["In The Alley"].play_count == 2
+        assert by_title["In The Alley"].version_count == 2
+        assert {v.label for v in by_title["In The Alley"].versions} == {"Original", "VIP"}
+
+        # Primary artists exclude both ft. Hurts AND mashup right-side Katy Perry
+        primary_names = {a.name for a in wrapped.top_artists}
+        assert primary_names == {"Alesso", "Calvin Harris", "ALLEYCVT"}
+
+        # Including featured & mashup artists brings back Hurts and Katy Perry
+        wrapped_all = build_wrapped(conn, "live_sets", include_featured=True)
+        assert {"Hurts", "Katy Perry"}.issubset({a.name for a in wrapped_all.top_artists})
+    finally:
+        conn.close()
+
 
 
 

@@ -19,6 +19,7 @@ class SummaryStats(BaseModel):
     tracks_played: int
     unique_artists: int
     unique_songs: int
+    unique_djs: int = 0
 
 
 class TopSet(BaseModel):
@@ -39,11 +40,18 @@ class TopDJ(BaseModel):
     total_seconds: int
 
 
+class ArtistHighlight(BaseModel):
+    title: str
+    play_count: int
+
+
 class TopArtist(BaseModel):
     name: str
     play_count: int
     total_seconds: int
     sources: list[str] = Field(default_factory=list)
+    top_songs: list[ArtistHighlight] = Field(default_factory=list)
+    top_sets: list[ArtistHighlight] = Field(default_factory=list)
 
 
 class SongVersion(BaseModel):
@@ -75,6 +83,7 @@ class GenreSlice(BaseModel):
     genre: str
     weight: float
     share: float
+    top_artists: list[str] = Field(default_factory=list)
 
 
 class TopFestival(BaseModel):
@@ -83,6 +92,7 @@ class TopFestival(BaseModel):
     listen_count: int
     total_seconds: int
     djs: list[str] = Field(default_factory=list)
+    year_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class MonthlyListening(BaseModel):
@@ -99,6 +109,7 @@ class ListeningRhythm(BaseModel):
     peak_period: str | None = None         # "Late Night" (0-4), "Morning" (5-11), "Afternoon" (12-16), "Evening" (17-20), "Night Owl" (21-23)
     peak_weekday: str | None = None        # "Monday" .. "Sunday"
     active_days: int = 0                   # distinct YYYY-MM-DD days listened
+    timezone: str = "UTC"                  # IANA timezone used to bucket hours/days/months
 
 
 class WrappedResponse(BaseModel):

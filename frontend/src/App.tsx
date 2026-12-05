@@ -6,7 +6,7 @@ import { ModeToggle } from './components/ModeToggle'
 import { ShareStories } from './components/ShareStories'
 import { WrappedStory } from './components/WrappedStory'
 import { ApiError, fetchHealth, fetchWrapped, isAbortError } from './lib/api'
-import { resolveWrappedYear } from './lib/format'
+import { detectBrowserTimezone, resolveWrappedYear } from './lib/format'
 import type { Mode, WrappedResponse } from './lib/types'
 
 const DEFAULT_MODES: Mode[] = ['live_sets', 'combined']
@@ -38,8 +38,9 @@ function makeCacheKey(
   mode: Mode,
   selectedYear: number | undefined,
   includeFeatured: boolean,
+  timezone?: string,
 ): string {
-  return `${mode}:${selectedYear ?? 'default'}:${includeFeatured ? 'featured' : 'primary'}`
+  return `${mode}:${selectedYear ?? 'default'}:${includeFeatured ? 'featured' : 'primary'}:${timezone ?? 'UTC'}`
 }
 
 function normalizeAvailableYears(years?: number[]): number[] {
@@ -55,6 +56,7 @@ export default function App() {
   const [availableYears, setAvailableYears] = useState<number[]>([])
   const [selectedYear, setSelectedYear] = useState<number | undefined>(undefined)
   const [includeFeatured, setIncludeFeatured] = useState(false)
+  const [browserTimezone] = useState<string | undefined>(() => detectBrowserTimezone())
   const cacheRef = useRef<Record<string, WrappedResponse>>({})
   const [cachedByKey, setCachedByKey] = useState<Record<string, WrappedResponse>>({})
   const [errorsByKey, setErrorsByKey] = useState<Record<string, ApiError>>({})
@@ -63,7 +65,7 @@ export default function App() {
   const [importOpen, setImportOpen] = useState(false)
   const yearSelectId = useId()
 
-  const cacheKey = makeCacheKey(mode, selectedYear, includeFeatured)
+  const cacheKey = makeCacheKey(mode, selectedYear, includeFeatured, browserTimezone)
   const data = cachedByKey[cacheKey] ?? null
   const error = data ? null : (errorsByKey[cacheKey] ?? null)
   const loading = !data && !error
@@ -109,12 +111,12 @@ export default function App() {
     if (cacheRef.current[cacheKey]) return
 
     const controller = new AbortController()
-    fetchWrapped(mode, controller.signal, selectedYear, includeFeatured)
+    fetchWrapped(mode, controller.signal, selectedYear, includeFeatured, browserTimezone)
       .then((payload) => {
         cacheRef.current[cacheKey] = payload
         const resolvedYearKey =
           selectedYear === undefined && typeof payload.summary.year === 'number'
-            ? makeCacheKey(mode, payload.summary.year, includeFeatured)
+            ? makeCacheKey(mode, payload.summary.year, includeFeatured, browserTimezone)
             : null
         if (resolvedYearKey) {
           cacheRef.current[resolvedYearKey] = payload
@@ -142,7 +144,7 @@ export default function App() {
     return () => {
       controller.abort()
     }
-  }, [cacheKey, mode, selectedYear, includeFeatured, retryNonce])
+  }, [cacheKey, mode, selectedYear, includeFeatured, browserTimezone, retryNonce])
 
   function handleRetry() {
     delete cacheRef.current[cacheKey]

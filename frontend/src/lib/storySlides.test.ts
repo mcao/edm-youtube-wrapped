@@ -93,16 +93,15 @@ describe('buildStorySlides', () => {
       accent: '18',
       stats: [
         { label: 'unique sets', value: '6' },
+        { label: 'performing DJs', value: '1' },
         { label: 'unique songs', value: '41' },
-        { label: 'unique artists', value: '23' },
       ],
     })
 
     expect(topSet).toMatchObject({
       kind: 'top_set',
-      accent: 'Awakenings Summer 2025',
-      lines: ['Charlotte de Witte · Enrico Sangiuliano', '4 plays'],
-      footnote: 'Charlotte de Witte @ Awakenings Full Set',
+      accent: 'Charlotte de Witte @ Awakenings',
+      lines: ['4 plays', '1h 30m listened'],
     })
 
     expect(topDj).toMatchObject({
@@ -160,6 +159,7 @@ describe('buildStorySlides', () => {
         tracks_played: 68,
         unique_artists: 29,
         unique_songs: 55,
+        unique_djs: 5,
       },
       top_songs: [
         {
@@ -188,8 +188,8 @@ describe('buildStorySlides', () => {
       accent: '7.5',
       stats: [
         { label: 'unique sets', value: '4' },
+        { label: 'performing DJs', value: '5' },
         { label: 'unique songs', value: '55' },
-        { label: 'unique artists', value: '29' },
       ],
     })
     expect(topSong).toMatchObject({
@@ -354,13 +354,107 @@ describe('buildStorySlides', () => {
 
     expect(topSetSlide).toMatchObject({
       accent: 'Boiler Room Warehouse Session',
-      lines: ['Unknown DJ', '1 play'],
-      footnote: undefined,
+      lines: ['1 play', '1h listened'],
     })
     expect(topDjSlide).toMatchObject({
       accent: 'Peggy Gou',
       lines: ['1 set', '1 play'],
     })
+  })
+
+  it('includes local timezone, festival year breakdown, top artist songs/sets, and top artists per subgenre', () => {
+    const singleYearFestivalData = makeWrappedData({
+      top_festivals: [
+        {
+          name: 'Ultra Miami',
+          set_count: 2,
+          listen_count: 5,
+          total_seconds: 7200,
+          djs: ['Martin Garrix'],
+          year_counts: { '2025': 2 },
+        },
+      ],
+      top_artists: [
+        {
+          name: 'Martin Garrix',
+          play_count: 42,
+          total_seconds: 9000,
+          sources: ['live_set'],
+          top_songs: [
+            { title: 'Carry You', play_count: 10 },
+            { title: 'High On Life', play_count: 8 },
+            { title: 'Starlight', play_count: 6 },
+            { title: 'Animals', play_count: 4 },
+          ],
+          top_sets: [
+            { title: 'MARTIN GARRIX LIVE @ RED ROCKS 2025 (Full Set)', play_count: 5 },
+            { title: 'Martin Garrix @ Ultra Miami 2026 [4K]', play_count: 3 },
+          ],
+        },
+      ],
+      top_genres: [
+        {
+          genre: 'Electro House',
+          weight: 30,
+          share: 0.5,
+          top_artists: ['Martin Garrix', 'DubVision', 'Mesto', 'Blinders'],
+        },
+      ],
+      listening_rhythm: {
+        peak_month: '2026-09',
+        peak_month_hours: 34.4,
+        peak_hour: 20,
+        peak_period: 'Evening',
+        peak_weekday: 'Friday',
+        active_days: 90,
+        timezone: 'America/Los_Angeles',
+      },
+    })
+
+    const singleSlides = buildStorySlides(singleYearFestivalData, 'live_sets')
+    const rhythmSlide = singleSlides.find((s) => s.id === 'rhythm')
+    const festivalSlide = singleSlides.find((s) => s.id === 'top-festival')
+    const artistSlide = singleSlides.find((s) => s.id === 'top-artist')
+    const genreSlide = singleSlides.find((s) => s.id === 'genres')
+
+    expect(rhythmSlide?.lines?.[1]).toMatch(/^Evening · 8 PM (PST|PDT)$/)
+    expect(festivalSlide?.accent).toBe('Ultra Miami 2025')
+    expect(artistSlide?.sections).toEqual([
+      {
+        heading: 'Top songs',
+        items: [
+          { primary: 'Carry You', secondary: '10×' },
+          { primary: 'High On Life', secondary: '8×' },
+          { primary: 'Starlight', secondary: '6×' },
+        ],
+      },
+      {
+        heading: 'Top sets',
+        items: [
+          { primary: 'RED ROCKS 2025', secondary: '5×' },
+          { primary: 'Ultra Miami 2026', secondary: '3×' },
+        ],
+      },
+    ])
+    expect(genreSlide?.ranks?.[0]?.subtext).toBe('Martin Garrix · DubVision · Mesto')
+
+    // Multi-year festival shows year breakdown line
+    const multiYearData = makeWrappedData({
+      top_festivals: [
+        {
+          name: 'Ultra Miami',
+          set_count: 7,
+          listen_count: 15,
+          total_seconds: 21600,
+          djs: ['Martin Garrix', 'Alesso'],
+          year_counts: { '2026': 3, '2025': 4 },
+        },
+      ],
+    })
+    const multiSlides = buildStorySlides(multiYearData, 'live_sets')
+    const multiFestSlide = multiSlides.find((s) => s.id === 'top-festival')
+    expect(multiFestSlide?.accent).toBe('Ultra Miami')
+    expect(multiFestSlide?.lines).toContain('Years · 2026 (3) · 2025 (4)')
   })
 
   it('adds rhythm and top-festival slides plus recap highlights when top_festivals and listening_rhythm are populated', () => {
@@ -550,8 +644,8 @@ describe('buildStorySlides', () => {
       accent: '85',
       stats: [
         { label: 'unique sets', value: '10' },
+        { label: 'performing DJs', value: '1' },
         { label: 'unique songs', value: '175' },
-        { label: 'unique artists', value: '64' },
       ],
     })
     expect(slides.find((s) => s.id === 'top-artist')).toMatchObject({
@@ -577,22 +671,23 @@ describe('buildStorySlides', () => {
         total_listens: 423,
         sets_played: 86,
         tracks_played: 13022,
-        unique_artists: 1028,
-        unique_songs: 1477,
+        unique_artists: 954,
+        unique_songs: 1385,
+        unique_djs: 70,
       },
     })
 
     const slides = buildStorySlides(data, 'live_sets')
     expect(slides.find((s) => s.id === 'hours')?.stats).toEqual([
       { label: 'unique sets', value: '86' },
-      { label: 'unique songs', value: '1,477' },
-      { label: 'unique artists', value: '1,028' },
+      { label: 'performing DJs', value: '70' },
+      { label: 'unique songs', value: '1,385' },
     ])
     expect(slides.find((s) => s.id === 'recap')?.stats).toEqual([
       { label: 'hours', value: '498' },
       { label: 'unique sets', value: '86' },
-      { label: 'artists', value: '1,028' },
-      { label: 'unique songs', value: '1,477' },
+      { label: 'artists', value: '954' },
+      { label: 'unique songs', value: '1,385' },
     ])
   })
 })

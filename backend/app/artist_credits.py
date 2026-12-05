@@ -292,14 +292,14 @@ _BARE_FEAT_SPLIT_RE = re.compile(r"\s+(?:featuring|feat\.?|ft\.?)\s+", re.IGNORE
 
 
 def split_primary_and_featured_artists(raw: str | None) -> tuple[list[str], list[str]]:
-    """Split a credit string into ``(primary_artists, featured_artists)``.
+    """Split a credit string into ``(primary_artists, secondary_artists)``.
 
-    Featured / secondary credits (``ft.``, ``feat.``, ``featuring``, and parenthesized
-    ``(feat. ...)`` / ``[ft. ...]`` / ``(with ...)``) are separated from primary artists
-    so Wrapped can count primary artists by default while letting users opt in to
-    secondary credits. Mashup halves (``vs.``, ``w/``) are evaluated independently so
-    ``Martin Garrix & Mesto ft. WILHELM w/ Benny Benassi`` keeps ``Benny Benassi`` as a
-    primary artist and ``WILHELM`` as featured.
+    Primary artists are the lead/collaborating artists on the main track (left side
+    of any ``vs.`` / ``w/`` mashup, before any ``ft.`` / ``feat.`` / ``featuring`` /
+    ``(with ...)`` markers). Featured vocalists and right-hand-side mashup acapella /
+    sample artists (e.g. ``vs. Coldplay``, ``w/ Katy Perry``) are placed in
+    ``secondary_artists`` so default Wrapped stats stay focused on primary EDM artists
+    while letting users opt in to secondary credits.
     """
     cleaned = clean_artist_credit_display(raw)
     if not cleaned:
@@ -325,11 +325,11 @@ def split_primary_and_featured_artists(raw: str | None) -> tuple[list[str], list
     chunks = _MASHUP_SPLIT_RE.split(masked)
 
     primaries: list[str] = []
-    featured: list[str] = []
+    secondary: list[str] = []
     primary_seen: set[str] = set()
-    featured_seen: set[str] = set()
+    secondary_seen: set[str] = set()
 
-    for chunk in chunks:
+    for chunk_idx, chunk in enumerate(chunks):
         paren_feat_chunks: list[str] = []
 
         def _capture_paren_feat(match: re.Match[str]) -> str:
@@ -339,32 +339,35 @@ def split_primary_and_featured_artists(raw: str | None) -> tuple[list[str], list
         without_paren_feat = _PAREN_FEAT_RE.sub(_capture_paren_feat, chunk)
         feat_match = _BARE_FEAT_SPLIT_RE.search(without_paren_feat)
         if feat_match:
-            primary_raw = _restore(without_paren_feat[: feat_match.start()])
+            lead_raw = _restore(without_paren_feat[: feat_match.start()])
             trailing_feat_raw = _restore(without_paren_feat[feat_match.end() :])
             featured_sources = [trailing_feat_raw, *paren_feat_chunks]
         else:
-            primary_raw = _restore(without_paren_feat)
+            lead_raw = _restore(without_paren_feat)
             featured_sources = paren_feat_chunks
 
-        chunk_primaries = split_artist_credits(primary_raw)
-        for credit in chunk_primaries:
-            key = canonical_artist_key(credit) or credit.lower()
-            if key not in primary_seen:
-                primary_seen.add(key)
-                primaries.append(credit)
+        if chunk_idx == 0:
+            for credit in split_artist_credits(lead_raw):
+                key = canonical_artist_key(credit) or credit.lower()
+                if key not in primary_seen:
+                    primary_seen.add(key)
+                    primaries.append(credit)
+        else:
+            # Right-hand mashup halves (e.g. "vs. Coldplay", "w/ Katy Perry") go to secondary
+            featured_sources = [lead_raw, *featured_sources]
 
         for feat_src in featured_sources:
             for credit in split_artist_credits(feat_src):
                 key = canonical_artist_key(credit) or credit.lower()
-                if key not in primary_seen and key not in featured_seen:
-                    featured_seen.add(key)
-                    featured.append(credit)
+                if key not in primary_seen and key not in secondary_seen:
+                    secondary_seen.add(key)
+                    secondary.append(credit)
 
     # Edge case: credit had only featured markers (e.g. "feat. Pedro Costa")
-    if not primaries and featured:
-        return featured, []
+    if not primaries and secondary:
+        return secondary, []
 
-    return primaries, featured
+    return primaries, secondary
 
 
 def split_artist_credits(raw: str | None) -> list[str]:
